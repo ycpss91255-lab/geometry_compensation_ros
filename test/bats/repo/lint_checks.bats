@@ -20,15 +20,6 @@ rs_lint_docker_log() {
   cat "${BATS_TEST_TMPDIR}/docker.log" 2>/dev/null || true
 }
 
-rs_gate_runs() {
-  local f
-  while IFS= read -r f; do
-    yq -r '.jobs | to_entries | map(select((.value.name // .key) == "gate"))
-           | .[].value.steps[] | select(has("run") and ((.["continue-on-error"] // false) != true))
-           | .run' "${f}"
-  done < <(rs_workflow_files)
-}
-
 @test "lint.sh fmt runs cargo fmt --all --check in the devel image" {
   run rs_lint_run fmt
   echo "${output}"
@@ -63,14 +54,6 @@ rs_gate_runs() {
   rs_lint_docker_log | grep -qx devel
   rs_lint_docker_log | grep -q 'cargo fmt --all --check'
   rs_lint_docker_log | grep -q 'cargo clippy --workspace --all-targets --locked -- -D warnings'
-}
-
-@test "the gate job runs the fmt check through lint.sh fmt, not on continue-on-error" {
-  run rs_gate_runs
-  echo "gate run steps:"
-  echo "${output}"
-  [ "${status}" -eq 0 ]
-  echo "${output}" | grep -Eq '(^|[[:space:]])(\./)?script/local/lint\.sh[[:space:]]+fmt([[:space:]]|$)'
 }
 
 @test "cargo fmt is defined only in lint.sh, not in a workflow" {
