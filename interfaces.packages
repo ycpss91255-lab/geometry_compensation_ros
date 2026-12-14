@@ -1,0 +1,9 @@
+# Packages to build from the repositories in interfaces.repos, one name
+# per line. Only these and their dependencies are built (a repository may
+# hold more than its msgs package). Must list at least one package when
+# interfaces.repos imports anything.
+#
+# Example (uncomment and adapt):
+#
+# vision_interfaces
+# pipeline_scheduler_msgs

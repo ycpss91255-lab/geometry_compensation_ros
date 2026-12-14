@@ -1,0 +1,18 @@
+# Interface packages this repo builds against, pinned to tags (vcstool
+# format). The image build imports them into /opt/interfaces/src and
+# colcon-builds the packages listed in interfaces.packages into
+# /opt/interfaces/install, which devel, devel-test and the tests source.
+# Every version must be a tag on the remote: a branch or a commit hash
+# fails the build. Empty (comments only) builds nothing.
+#
+# Example (uncomment and adapt):
+#
+# repositories:
+#   vision_interfaces:
+#     type: git
+#     url: https://github.com/ycpss91255-lab/vision_interfaces.git
+#     version: v0.1.0
+#   pipeline_scheduler:
+#     type: git
+#     url: https://github.com/ycpss91255-lab/pipeline_scheduler.git
+#     version: v0.1.1

@@ -1,0 +1,11 @@
+[[image.rules]]
+rule = "string:demo_node-rs"
+
+[[image.rules]]
+rule = "prefix:docker_"
+
+[[image.rules]]
+rule = "suffix:_ws"
+
+[[image.rules]]
+rule = "@basename"

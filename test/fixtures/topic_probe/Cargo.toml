@@ -1,0 +1,16 @@
+[package]
+name = "topic_probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Standalone: not part of the repo's Cargo workspace.
+[workspace]
+
+[dependencies]
+# The ROS package under the alias `node`; @PKG@ is filled in with PKG from
+# test/package_names.sh before the build (05_topic_override.bats).
+node = { package = "@PKG@", path = "../../../ros" }
+# ros-env exposes the generated interface crates on AMENT_PREFIX_PATH
+# (std_msgs ships them in the image) as ros_env::<pkg>.
+ros-env = "0.3"

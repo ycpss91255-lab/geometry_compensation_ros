@@ -1,0 +1,17 @@
+name: Main
+on:
+  push:
+    branches: [main]
+jobs:
+  call-docker-build:
+    uses: ycpss91255-lab/base/.github/workflows/build-worker.yaml@v0.43.0-rc9
+    with:
+      image_name: demo_node-rs
+  call-rust-base-publish:
+    uses: ycpss91255-lab/base/.github/workflows/publish-worker.yaml@v0.43.0-rc9
+    with:
+      image_name: demo_node-rs
+  call-release:
+    uses: ycpss91255-lab/base/.github/workflows/release-worker.yaml@v0.43.0-rc9
+    with:
+      archive_name_prefix: demo_node-rs
