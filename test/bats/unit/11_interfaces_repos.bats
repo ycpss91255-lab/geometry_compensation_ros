@@ -266,13 +266,14 @@ setup() {
   [ "${status}" -eq 0 ]
 }
 
-@test "the template's interfaces.repos + interfaces.packages (comments only) build, and the install tree can be sourced" {
+@test "the repo's interfaces.repos + interfaces.packages (vision_interfaces) build, and the install tree can be sourced and has vision_interfaces" {
   [ -f "${RS_SRC}/interfaces.repos" ]
   [ -f "${RS_SRC}/interfaces.packages" ]
-  run interfaces-build "${RS_SRC}/interfaces.repos" "${RS_SRC}/interfaces.packages" "${IFACE_DIR}/template_ws"
+  run interfaces-build "${RS_SRC}/interfaces.repos" "${RS_SRC}/interfaces.packages" "${IFACE_DIR}/repo_ws"
   echo "${output}"
   [ "${status}" -eq 0 ]
-  run bash -c 'source "$1/install/setup.bash"' bash "${IFACE_DIR}/template_ws"
+  [ -d "${IFACE_DIR}/repo_ws/install/vision_interfaces" ]
+  run bash -c 'source "$1/install/setup.bash" && ros2 pkg prefix vision_interfaces' bash "${IFACE_DIR}/repo_ws"
   echo "${output}"
   [ "${status}" -eq 0 ]
 }
