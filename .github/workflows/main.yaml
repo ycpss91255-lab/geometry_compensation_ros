@@ -1,146 +1,109 @@
-name: Main CI/CD
+name: Main CI
 
 on:
-  push:
-    branches: [main, master]
-    tags:
-      - 'v*'
   pull_request:
-  merge_group:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
   workflow_dispatch:
 
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  merge-group-trust:
-    # The single source of build-worker's merge_group_same_repo. A
-    # merge_group payload names no head repository, so the worker's fork
-    # guard skips the build on a merge-queue run unless the caller passes
-    # 'true' (base#1587; the input defaults to 'false').
-    #
-    # Today this states 'true' outright, as vision_interfaces does: only a
-    # maintainer can put a pull request into the merge queue, so a queued
-    # group is trusted. When ycpss91255-lab/base#2592 ships
-    # merge_group_trust.sh under .base/dist/, replace this job's body with
-    # that check; the build-worker calls read it through `needs` and do
-    # not change.
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    outputs:
-      same_repo: 'true'
+  gate:
+    name: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - name: Merge-queue groups are trusted (maintainer-only queue)
-        run: echo "same_repo=true (see ycpss91255-lab/base#2592)"
+      - uses: actions/checkout@v4.2.2
+      - name: Lint
+        run: ./script/local/lint.sh
+      - name: Docker gate
+        run: ./script/local/test.sh
 
-  call-docker-build:
-    needs: merge-group-trust
-    # The build worker checks out and builds; it pushes no image and
-    # touches no package, so the build call stays read-only. A called
-    # workflow can only narrow this grant, never widen it.
-    permissions:
-      contents: read
-    uses: ycpss91255-lab/base/.github/workflows/build-worker.yaml@v0.43.0-rc9
-    with:
-      image_name: ros_node-rs
-      # Run the build on merge-queue runs too; see merge-group-trust.
-      merge_group_same_repo: ${{ needs.merge-group-trust.outputs.same_repo }}
-      # D15: amd64 + arm64. base maps each to a native GitHub-hosted runner
-      # (linux/arm64 -> ubuntu-24.04-arm, free for public repos).
-      platforms: linux/amd64,linux/arm64
-      # base's build-worker does not read setup.toml: it only gets the
-      # build args passed here. Same BASE_IMAGE as setup.toml [[build.args]]
-      # (ROS 2 Humble); without it the worker builds from the Dockerfile
-      # default ubuntu:24.04. setup.toml's other build args equal the
-      # Dockerfile ARG defaults (TZ, APT_MIRROR_UBUNTU) or have no ARG in
-      # this Dockerfile (APT_MIRROR_DEBIAN), so they are not repeated here.
-      build_args: |
-        BASE_IMAGE=ros:humble-ros-base
-
-  publish-rust-base:
-    # Publishes the shared `rust-base` stage (ROS 2 + Rust + Rust interface
-    # bindings + colcon cargo plugins) for other repos to FROM, as
-    # ghcr.io/<owner>/ros_node-rs:<ref>-rust-base (main-rust-base on main,
-    # <tag>-rust-base on a tag). Push events on main or a tag only: never a
-    # pull request or merge-queue run. Needs the build to have passed.
-    needs: call-docker-build
-    # One publish per ref at a time, never cancelled half-way: a cancelled
-    # publish can leave the tag on a partial multi-arch manifest.
-    concurrency:
-      group: publish-rust-base-${{ github.ref }}
-      cancel-in-progress: false
+  merge:
+    name: merge
+    needs: gate
     if: >-
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
-    # A called workflow can only narrow the grant it is handed; the
-    # worker's publish jobs need packages: write to push to GHCR.
-    permissions:
-      contents: read
-      packages: write
-    uses: ycpss91255-lab/base/.github/workflows/publish-worker.yaml@v0.43.0-rc9
-    with:
-      image_name: ros_node-rs
-      target: rust-base
-      tag_suffix: -rust-base
-      platforms: linux/amd64,linux/arm64
-      # The worker does not read setup.toml either: same BASE_IMAGE as
-      # setup.toml [[build.args]] and the build job above.
-      build_args: |
-        BASE_IMAGE=ros:humble-ros-base
-
-  call-release:
-    needs: call-docker-build
-    if: startsWith(github.ref, 'refs/tags/')
-    # call-release uses softprops/action-gh-release@v2, which needs
-    # contents: write to create a GitHub Release. A called workflow can
-    # only narrow the grant it is handed, and GitHub Actions' default
-    # GITHUB_TOKEN is read-only, so this grant must live here
-    # (release-worker.yaml declaring it upstream is not enough). It sits on
-    # this job rather than at the workflow scope so call-docker-build does
-    # not inherit a write it never uses.
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write
-    uses: ycpss91255-lab/base/.github/workflows/release-worker.yaml@v0.43.0-rc9
-    with:
-      archive_name_prefix: ros_node-rs
-
-  gate:
-    # The single required check (ycpss91255-lab/.github#77): a plain job
-    # (no reusable call, no matrix) so the check is named exactly `gate`.
-    # `if: always()` so a failed or cancelled build fails the gate instead
-    # of skipping it (a skipped required check counts as passing).
-    name: gate
-    if: always()
-    needs: [call-docker-build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+      pull-requests: write
+      issues: write
+      actions: write
     steps:
-      - name: Every needed job succeeded
+      - name: Merge with a merge commit
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          echo "needs results: ${RESULTS}"
-          for r in ${RESULTS}; do
-            if [ "${r}" != "success" ]; then
-              echo "::error::a needed job finished with '${r}', not success"
-              exit 1
+          set -euo pipefail
+          live=$(gh pr view "${PR}" --repo "${REPO}" --json isDraft,state \
+            --jq '"\(.isDraft) \(.state)"')
+          if [ "${live}" != "false OPEN" ]; then
+            exit 0
+          fi
+          gh pr merge "${PR}" --repo "${REPO}" --merge --match-head-commit "${HEAD_SHA}"
+          for issue in $(gh pr view "${PR}" --repo "${REPO}" --json closingIssuesReferences \
+            --jq '.closingIssuesReferences[].number'); do
+            state=$(gh issue view "${issue}" --repo "${REPO}" --json state --jq .state)
+            if [ "${state}" = "OPEN" ]; then
+              gh issue close "${issue}" --repo "${REPO}" --reason completed \
+                --comment "由 PR #${PR} 合併完成。"
             fi
           done
+          gh workflow run main.yaml --repo "${REPO}" --ref main
 
-      - uses: actions/checkout@v7
-
-      - name: Resolve the pinned just version
-        id: just-pin
-        run: echo "version=$(./.base/dist/script/base/just-version.sh)" >> "${GITHUB_OUTPUT}"
-
-      - name: Install just (base's pinned, checksum-verified installer)
+  notify:
+    name: notify
+    needs: gate
+    if: >-
+      always() &&
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      (needs.gate.result == 'success' || needs.gate.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or close the main CI failure issue
         env:
-          JUST_VERSION: ${{ steps.just-pin.outputs.version }}
-        run: ./.base/script/ci/install-just.sh "${JUST_VERSION}"
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.gate.result }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          title="main CI 失敗"
+          number=$(gh issue list --repo "${REPO}" --state open --search "\"${title}\" in:title" \
+            --json number,title --jq "map(select(.title == \"${title}\"))[0].number // empty")
+          if [ "${RESULT}" = "failure" ]; then
+            body="main 的 CI 失敗（觸發事件：${EVENT}）。
+          - commit：${SHA}
+          - run：${RUN_URL}
 
-      # Builds the devel-test image from this checkout (test-tools is built
-      # locally from .base/), then runs test/bats/unit/ and test/bats/repo/.
-      - name: just test
-        run: just test
-
-      - name: fmt check (lint.sh fmt)
-        run: ./script/local/lint.sh fmt
+          main 再次通過後，這個 issue 會自動關閉。"
+            if [ -n "${number}" ]; then
+              gh issue comment "${number}" --repo "${REPO}" --body "${body}"
+            else
+              gh issue create --repo "${REPO}" --title "${title}" --body "${body}"
+            fi
+          elif [ -n "${number}" ]; then
+            gh issue close "${number}" --repo "${REPO}" --reason completed \
+              --comment "main 的 CI 已通過（commit ${SHA}，run：${RUN_URL}），自動關閉。"
+          fi
