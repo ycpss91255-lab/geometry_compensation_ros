@@ -38,7 +38,7 @@ teardown() {
 
 @test "colcon builds the repo: the ROS package with executable ros_node" {
   require_build
-  run ros2 pkg executables "${PKG}"
+  run timeout --kill-after=5 60 ros2 pkg executables "${PKG}"
   echo "${output}"
   [ "${status}" -eq 0 ]
   grep -qx "${PKG} ros_node" <<<"${output}"
