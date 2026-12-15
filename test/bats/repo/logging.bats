@@ -7,23 +7,26 @@ setup() {
   load test_helper
 }
 
-# Dependency names of core/Cargo.toml's [dependencies], one per line.
 core_deps() {
-  yq -p toml -oy '.dependencies // {} | keys | .[]' "${RS_SRC}/core/Cargo.toml"
+  yq -p toml -oy -e '
+    .package[] | select(.name == strenv(CORE)) |
+    select(.source | test("^git[+]https://github[.]com/ycpss91255-lab/geometry_compensation[?]")) |
+    .dependencies[]
+  ' "${RS_SRC}/Cargo.lock"
 }
 
-@test "the core crate depends on the log crate" {
+@test "the locked Git core depends on the log crate" {
   local deps
   deps="$(core_deps)"
   echo "core dependencies: [${deps}]"
-  grep -qx log <<<"${deps}"
+  grep -Eq '^log( |$)' <<<"${deps}"
 }
 
-@test "the core crate does not depend on rclrs" {
+@test "the locked Git core does not depend on rclrs" {
   local deps
   deps="$(core_deps)"
   echo "core dependencies: [${deps}]"
-  [ -z "$(grep -x rclrs <<<"${deps}" || true)" ]
+  [ -z "$(grep -E '^rclrs( |$)' <<<"${deps}" || true)" ]
 }
 
 # eprintln! is only allowed inside fn main() of ros/src/main.rs (startup
