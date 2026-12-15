@@ -92,14 +92,14 @@ flip() {
 # until node /t/ros_node shows that endpoint on the topic (~30 s); prints
 # "<Reliability> <Durability>", e.g. "RELIABLE VOLATILE".
 endpoint_qos() {
-  local topic="$1" kind="$2" info="" got=""
-  for _ in $(seq 1 15); do
+  local topic="$1" kind="$2" info="" got="" deadline=$((SECONDS + 30))
+  while ((SECONDS < deadline)); do
     if ! kill -0 "${NODE_PID}" 2>/dev/null; then
       echo "node exited early" >&2
       cat "${NODE_LOG}" >&2
       return 1
     fi
-    info="$(ros2 topic info -v --no-daemon "${topic}" 2>/dev/null)" || true
+    info="$(timeout --kill-after=2 10 ros2 topic info -v --no-daemon "${topic}" 2>/dev/null)" || true
     got="$(awk -v kind="${kind}" '
       function flush() {
         if (name == "ros_node" && ns == "/t" && type == kind) print rel, dur

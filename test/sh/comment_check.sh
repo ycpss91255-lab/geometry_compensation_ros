@@ -1,10 +1,16 @@
 #!/bin/sh
 
-LIST=${PATHS:-test/sh/comment_check.paths}
+LIST=${COMMENT_CHECK_PATHS:-test/sh/comment_check.paths}
+EXCLUDE=
 
 if [ "$#" -eq 0 ]; then
 	if [ ! -f "$LIST" ]; then
 		echo "comment_check: $LIST not found" >&2
+		exit 2
+	fi
+	EXCLUDE=${COMMENT_CHECK_EXCLUDE:-test/sh/comment_check.exclude}
+	if [ ! -f "$EXCLUDE" ]; then
+		echo "comment_check: $EXCLUDE not found" >&2
 		exit 2
 	fi
 	set --
@@ -25,17 +31,34 @@ done
 files=$(
 	for p in "$@"; do
 		if [ -d "$p" ]; then
-			find "$p" -type f -name '*.rs'
+			find "$p" -type f \( -name '*.rs' -o -name '*.sh' -o -name '*.bats' -o -name '*.bash' \)
 		else
 			printf '%s\n' "$p"
 		fi
-	done | sort -u
+	done | sed -e 's#//*#/#g' -e 's#^\(\./\)*##' | sort -u | awk -v ex="$EXCLUDE" '
+	BEGIN {
+		m = 0
+		if (ex != "") {
+			while ((getline e < ex) > 0) {
+				gsub(/\/\/*/, "/", e)
+				sub(/^(\.\/)+/, "", e)
+				sub(/\/+$/, "", e)
+				if (e != "") x[++m] = e
+			}
+		}
+	}
+	{
+		for (k = 1; k <= m; k++)
+			if ($0 == x[k] || index($0, x[k] "/") == 1) next
+		print
+	}
+	'
 )
 
 [ -n "$files" ] || exit 0
 
-printf '%s\n' "$files" | while IFS= read -r f; do
-	awk -v file="$f" -v q="'" '
+check_rs() {
+	awk -v file="$1" -v q="'" '
 	function report(ln, why) {
 		print file ":" ln ": " why
 		found = 1
@@ -125,7 +148,120 @@ printf '%s\n' "$files" | while IFS= read -r f; do
 		}
 	}
 	END { exit found }
-	' "$f" || echo FOUND
+	' "$1"
+}
+
+check_sh() {
+	awk -v file="$1" -v q="'" '
+	function report(ln, why) {
+		print file ":" ln ": " why
+		found = 1
+	}
+	function wordstart(s, i) {
+		return i == 1 || index(meta, substr(s, i - 1, 1)) > 0
+	}
+	function heredoc(s, i, n,    j, strip, d, c, quote) {
+		j = i + 2
+		strip = 0
+		if (substr(s, j, 1) == "-") { strip = 1; j++ }
+		while (j <= n && index(" \t", substr(s, j, 1)) > 0) j++
+		d = ""
+		quote = ""
+		while (j <= n) {
+			c = substr(s, j, 1)
+			if (quote != "") {
+				if (c == quote) quote = ""
+				else d = d c
+				j++
+				continue
+			}
+			if (c == q || c == "\"") { quote = c; j++; continue }
+			if (c == "\\") { d = d substr(s, j + 1, 1); j += 2; continue }
+			if (index(meta, c) > 0) break
+			d = d c
+			j++
+		}
+		if (d != "") {
+			nh++
+			hdel[nh] = d
+			hstrip[nh] = strip
+		}
+		return j
+	}
+	BEGIN { meta = " \t;&|()<>"; st = "code"; depth = 0; nh = 0; hi = 0; found = 0 }
+	{
+		s = $0
+		n = length(s)
+		if (st == "heredoc") {
+			t = s
+			if (hstrip[hi]) sub(/^\t+/, "", t)
+			if (t == hdel[hi]) {
+				hi++
+				if (hi > nh) { st = "code"; nh = 0; hi = 0 }
+			}
+			next
+		}
+		if (FNR == 1 && substr(s, 1, 2) == "#!") next
+		i = 1
+		while (i <= n) {
+			c = substr(s, i, 1)
+			if (st == "sq") {
+				if (c == q) st = "code"
+				i++
+				continue
+			}
+			if (st == "dsq" || st == "dq") {
+				if (c == "\\") { i += 2; continue }
+				if ((st == "dsq" && c == q) || (st == "dq" && c == "\"")) st = "code"
+				i++
+				continue
+			}
+			if (st == "param" || st == "arith") {
+				if (c == "\\") { i += 2; continue }
+				if (c == opener) depth++
+				else if (c == closer) {
+					depth--
+					if (depth == 0) st = "code"
+				}
+				i++
+				continue
+			}
+			if (c == "\\") { i += 2; continue }
+			if (c == q) { st = "sq"; i++; continue }
+			if (c == "\"") { st = "dq"; i++; continue }
+			if (c == "$" && substr(s, i + 1, 1) == q) { st = "dsq"; i += 2; continue }
+			if (c == "$" && substr(s, i + 1, 1) == "{") {
+				st = "param"; opener = "{"; closer = "}"; depth = 1; i += 2
+				continue
+			}
+			if (substr(s, i, 3) == "$((" || (substr(s, i, 2) == "((" && wordstart(s, i))) {
+				st = "arith"; opener = "("; closer = ")"; depth = 1; i++
+				if (c == "$") i++
+				continue
+			}
+			if (substr(s, i, 2) == "<<" && substr(s, i + 2, 1) != "<") {
+				i = heredoc(s, i, n)
+				continue
+			}
+			if (substr(s, i, 3) == "<<<") { i += 3; continue }
+			if (c == "#" && wordstart(s, i)) {
+				t = substr(s, i)
+				if (t !~ /^#[ \t]*shellcheck([ \t]+[A-Za-z][A-Za-z0-9_-]*=[^ \t]*)+[ \t]*$/) report(FNR, "line comment")
+				break
+			}
+			i++
+		}
+		if (st == "code" && nh > 0) { st = "heredoc"; hi = 1 }
+	}
+	END { exit found }
+	' "$1"
+}
+
+printf '%s\n' "$files" | while IFS= read -r f; do
+	case $f in
+	*.sh | *.bats | *.bash) check_sh "$f" ;;
+	*) check_rs "$f" ;;
+	esac || echo FOUND
 done | {
 	rc=0
 	while IFS= read -r line; do
