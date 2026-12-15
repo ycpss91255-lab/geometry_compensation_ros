@@ -273,7 +273,7 @@ setup() {
   echo "${output}"
   [ "${status}" -eq 0 ]
   [ -d "${IFACE_DIR}/repo_ws/install/vision_interfaces" ]
-  run bash -c 'source "$1/install/setup.bash" && ros2 pkg prefix vision_interfaces' bash "${IFACE_DIR}/repo_ws"
+  run timeout --kill-after=5 60 bash -c 'source "$1/install/setup.bash" && ros2 pkg prefix vision_interfaces' bash "${IFACE_DIR}/repo_ws"
   echo "${output}"
   [ "${status}" -eq 0 ]
 }

@@ -47,7 +47,7 @@ sys.exit(0 if sys.argv[2] in deps else 1)
 }
 
 @test "the test environment finds the vision_interfaces package" {
-  run ros2 pkg prefix "${IFACE_PKG}"
+  run timeout --kill-after=5 60 ros2 pkg prefix "${IFACE_PKG}"
   echo "${output}"
   [ "${status}" -eq 0 ]
 }
