@@ -40,11 +40,11 @@ check_in() {
   [ "${status}" -eq 1 ]
 }
 
-@test "an un-renamed fixture names setup.toml and its string: rule" {
+@test "an un-renamed fixture names setup.toml and the expected @basename rule" {
   stage stale
   GITHUB_REPOSITORY=example-org/demo_node-rs check_in "${WORK}"
   [ "${status}" -eq 1 ]
-  grep -E 'setup\.toml.*string:' <<<"${output}"
+  grep -E 'setup\.toml.*@basename' <<<"${output}"
 }
 
 @test "an un-renamed fixture names main.yaml image_name" {
@@ -77,7 +77,7 @@ check_in() {
   [ "${status}" -eq 1 ]
   grep -F 'archive_name_prefix' <<<"${output}"
   [[ "${output}" != *image_name* ]]
-  [[ "${output}" != *string:* ]]
+  [[ "${output}" != *setup.toml* ]]
 }
 
 @test "one stale image_name among several jobs fails" {
@@ -91,20 +91,45 @@ check_in() {
   grep -F 'image_name' <<<"${output}"
 }
 
-@test "a stale string: rule fails even when it is not the first rule" {
+@test "a string: rule equal to the repo name placed before @basename fails" {
   stage match
-  printf '\n[[image.rules]]\nrule = "string:template_node-rs"\n' >>"${WORK}/setup.toml"
+  printf '[[image.rules]]\nrule = "string:demo_node-rs"\n\n' >"${WORK}/setup.toml.new"
+  cat "${WORK}/setup.toml" >>"${WORK}/setup.toml.new"
+  mv "${WORK}/setup.toml.new" "${WORK}/setup.toml"
   GITHUB_REPOSITORY=example-org/demo_node-rs check_in "${WORK}"
   [ "${status}" -eq 1 ]
-  grep -E 'setup\.toml.*string:' <<<"${output}"
+  grep -E 'setup\.toml.*@basename' <<<"${output}"
+  grep -F 'string:demo_node-rs' <<<"${output}"
 }
 
-@test "setup.toml without a string: rule fails" {
+@test "a string: rule after @basename fails" {
   stage match
-  sed -i '/string:/d' "${WORK}/setup.toml"
+  printf '\n[[image.rules]]\nrule = "string:demo_node-rs"\n' >>"${WORK}/setup.toml"
   GITHUB_REPOSITORY=example-org/demo_node-rs check_in "${WORK}"
   [ "${status}" -eq 1 ]
-  grep -E 'setup\.toml.*string:' <<<"${output}"
+  grep -E 'setup\.toml.*string:demo_node-rs' <<<"${output}"
+}
+
+@test "@basename after prefix:docker_ and suffix:_ws fails" {
+  stage match
+  printf '[[image.rules]]\nrule = "prefix:docker_"\n\n[[image.rules]]\nrule = "suffix:_ws"\n\n[[image.rules]]\nrule = "@basename"\n' >"${WORK}/setup.toml"
+  GITHUB_REPOSITORY=example-org/demo_node-rs check_in "${WORK}"
+  [ "${status}" -eq 1 ]
+  grep -E 'setup\.toml.*@basename' <<<"${output}"
+  grep -F 'prefix:docker_' <<<"${output}"
+}
+
+@test "setup.toml without image rules fails" {
+  stage match
+  : >"${WORK}/setup.toml"
+  GITHUB_REPOSITORY=example-org/demo_node-rs check_in "${WORK}"
+  [ "${status}" -eq 1 ]
+  grep -E 'setup\.toml.*@basename' <<<"${output}"
+}
+
+@test "this repo's setup.toml starts with @basename and has no string: rule" {
+  GITHUB_REPOSITORY=ycpss91255-lab/geometry_compensation_ros check_in "${RS_SRC}"
+  [ "${status}" -eq 0 ]
 }
 
 @test "a gitignored setup.local.toml override does not fail the check" {

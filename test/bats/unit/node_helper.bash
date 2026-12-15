@@ -49,7 +49,7 @@ node_teardown() {
   done
   wait 2>/dev/null || true
   # `ros2 topic pub` has no --no-daemon and starts a ros2 daemon: stop it.
-  ros2 daemon stop >/dev/null 2>&1 || true
+  timeout --kill-after=5 30 ros2 daemon stop >/dev/null 2>&1 || true
 }
 
 # colcon build the build copy once per container run (the ROS package ($PKG) and what it
@@ -91,7 +91,7 @@ require_build() {
 
 # share/$PKG of the colcon install.
 share_dir() {
-  ros2 pkg prefix --share "${PKG}" 2>/dev/null
+  timeout --kill-after=5 60 ros2 pkg prefix --share "${PKG}" 2>/dev/null
 }
 
 # Installed repo param file (fails if missing).
@@ -165,15 +165,15 @@ dump_node_log() {
 # wait_for_endpoints: poll `ros2 node info /t/ros_node` until it shows a
 # subscriber and a publisher of its own (~30 s). Sets SUBS / PUBS.
 wait_for_endpoints() {
-  local info=""
+  local info="" deadline=$((SECONDS + 30))
   SUBS="" PUBS=""
-  for _ in $(seq 1 15); do
+  while ((SECONDS < deadline)); do
     if ! kill -0 "${NODE_PID}" 2>/dev/null; then
       echo "node exited early"
       dump_node_log
       return 1
     fi
-    info="$(ros2 node info --no-daemon --spin-time 1 "${NODE}" 2>/dev/null)" || true
+    info="$(timeout --kill-after=2 10 ros2 node info --no-daemon --spin-time 1 "${NODE}" 2>/dev/null)" || true
     SUBS="$(node_topics Subscribers "${info}")"
     PUBS="$(node_topics Publishers "${info}")"
     [[ -n "${SUBS}" && -n "${PUBS}" ]] && return 0

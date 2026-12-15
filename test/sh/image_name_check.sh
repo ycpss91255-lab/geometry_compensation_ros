@@ -21,16 +21,16 @@ mismatch() {
 }
 
 toml=setup.toml
-rules=$(yq -p toml -oy '.image.rules[].rule | select(test("^string:"))' "${toml}") || rc=1
-if [ -z "${rules}" ]; then
-  mismatch "${toml}" "[[image.rules]] rule" "string:${repo}" "no string: rule"
+first=$(yq -p toml -oy '.image.rules[0].rule // ""' "${toml}") || rc=1
+if [ "${first}" != "@basename" ]; then
+  mismatch "${toml}" "first [[image.rules]] rule" "@basename" "${first:-no rule}"
 fi
+strings=$(yq -p toml -oy '.image.rules[].rule | select(test("^string:"))' "${toml}") || rc=1
 while IFS= read -r rule; do
   [ -n "${rule}" ] || continue
-  [ "${rule#string:}" = "${repo}" ] ||
-    mismatch "${toml}" "[[image.rules]] rule" "string:${repo}" "${rule}"
+  mismatch "${toml}" "[[image.rules]] rule" "no string: rule" "${rule}"
 done <<EOF
-${rules}
+${strings}
 EOF
 
 yaml=.github/workflows/main.yaml
