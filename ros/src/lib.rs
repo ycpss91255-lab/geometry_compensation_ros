@@ -6,4 +6,5 @@ pub mod params;
 pub mod qos;
 pub mod ready;
 pub mod shutdown;
+pub mod task;
 pub mod topics;
