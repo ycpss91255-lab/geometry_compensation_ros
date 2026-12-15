@@ -266,7 +266,7 @@ setup() {
   [ "${status}" -eq 0 ]
 }
 
-@test "the repo's interfaces.repos + interfaces.packages (vision_interfaces) build, and the install tree can be sourced and has vision_interfaces" {
+@test "the repo's interfaces.repos + interfaces.packages build and expose vision_interfaces and pipeline_scheduler_msgs" {
   [ -f "${RS_SRC}/interfaces.repos" ]
   [ -f "${RS_SRC}/interfaces.packages" ]
   run interfaces-build "${RS_SRC}/interfaces.repos" "${RS_SRC}/interfaces.packages" "${IFACE_DIR}/repo_ws"
@@ -274,6 +274,10 @@ setup() {
   [ "${status}" -eq 0 ]
   [ -d "${IFACE_DIR}/repo_ws/install/vision_interfaces" ]
   run timeout --kill-after=5 60 bash -c 'source "$1/install/setup.bash" && ros2 pkg prefix vision_interfaces' bash "${IFACE_DIR}/repo_ws"
+  echo "${output}"
+  [ "${status}" -eq 0 ]
+  [ -d "${IFACE_DIR}/repo_ws/install/pipeline_scheduler_msgs" ]
+  run timeout --kill-after=5 60 bash -c 'source "$1/install/setup.bash" && ros2 pkg prefix pipeline_scheduler_msgs' bash "${IFACE_DIR}/repo_ws"
   echo "${output}"
   [ "${status}" -eq 0 ]
 }

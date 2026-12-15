@@ -7,17 +7,6 @@ setup() {
   load test_helper
 }
 
-repos_entry() {
-  python3 -c '
-import sys, yaml
-doc = yaml.safe_load(open(sys.argv[1])) or {}
-e = (doc.get("repositories") or {}).get(sys.argv[2])
-if not e:
-    sys.exit("no entry %s in %s" % (sys.argv[2], sys.argv[1]))
-print(e.get("type"), e.get("url"), e.get("version"))
-' "${RS_SRC}/interfaces.repos" "$1"
-}
-
 @test "interfaces.repos pins vision_interfaces (git) to tag v0.2.0" {
   run repos_entry "${IFACE_PKG}"
   echo "${output}"

@@ -3,3 +3,7 @@ repositories:
     type: git
     url: https://github.com/ycpss91255-lab/vision_interfaces.git
     version: v0.2.0
+  pipeline_scheduler:
+    type: git
+    url: https://github.com/ycpss91255-lab/pipeline_scheduler
+    version: v0.2.0-rc2
