@@ -1,8 +1,5 @@
 #!/usr/bin/env bats
 
-MARK_A_TOPIC=/t/ros_node/input/mark_a
-MARK_B_TOPIC=/t/ros_node/input/mark_b
-RESULT_TOPIC=/t/ros_node/output/result
 SEG_TYPE=vision_interfaces/msg/SegmentationResult
 RESULT_TYPE=vision_interfaces/msg/MarkOffsetResult
 BODY_FRAME=synthetic_test_link

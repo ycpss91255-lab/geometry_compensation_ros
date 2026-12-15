@@ -109,24 +109,6 @@ wait_gone() {
   return 1
 }
 
-# A param file without processing.prefix (initialisation fails when the
-# node declares it). A parent map left empty is removed too: rcl's YAML
-# parser rejects an empty map, which would fail argument parsing before
-# the node is created.
-partial_params() {
-  local out="${BATS_TEST_TMPDIR}/partial.param.yaml"
-  python3 -c '
-import sys, yaml
-d = yaml.safe_load(open(sys.argv[1]))
-params = d["/**"]["ros__parameters"]
-del params["processing"]["prefix"]
-if not params["processing"]:
-    del params["processing"]
-yaml.safe_dump(d, open(sys.argv[2], "w"))
-' "$(repo_params)" "${out}"
-  echo "${out}"
-}
-
 @test "node_ready is the bin target node_ready, installed in the ROS package's lib/" {
   require_ready_bin
 }
@@ -167,13 +149,13 @@ yaml.safe_dump(d, open(sys.argv[2], "w"))
   start_sleep
   # A ready file that would pass the check: live PID, its real start time.
   echo "${SLEEP_PID} $(proc_starttime "${SLEEP_PID}")" >"${READY_FILE}"
-  local params
-  params="$(partial_params)"
+  local params="${BATS_TEST_TMPDIR}/partial.param.yaml"
+  without_body_frame "$(repo_params)" "${params}"
   start_run --params-file "${params}"
   wait_gone "${NODE_PID}" || { dump_node_log; false; }
   dump_node_log
   # The node got as far as declaring parameters (not an argument parse error).
-  grep -qF 'processing.prefix' "${NODE_LOG}" || { echo "log does not name processing.prefix"; false; }
+  grep -qF 'body_frame_id' "${NODE_LOG}" || { echo "log does not name body_frame_id"; false; }
   [ ! -e "${READY_FILE}" ] || { echo "stale ready file still there: $(cat "${READY_FILE}")"; false; }
   require_ready_bin
   ready_check /t/ros_node

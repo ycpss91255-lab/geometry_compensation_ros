@@ -1,19 +1,4 @@
 #!/usr/bin/env bats
-# Issue #1, second slice, step 1: the template's example node, end to end.
-#
-# Structure under test (set by the repo lead):
-#   - node `ros_node`: the bin target of the ros crate (ros/src/main.rs,
-#     Cargo package $PKG). It subscribes ~/input/in and publishes
-#     ~/output/out (std_msgs/String); the processing lives in the core crate ($CORE):
-#     output = processing.prefix + input. processing.prefix is a mandatory
-#     parameter with no default in code.
-#   - the ROS package ($PKG): ros/package.xml, built with colcon
-#     (colcon-ros-cargo), runnable as `ros2 run $PKG ros_node`.
-#   - config/ros_node.param.yaml, schema/ros_node.schema.json and
-#     launch/ros_node.launch.xml live at the repo root and are installed to
-#     share/$PKG/{config,schema,launch}/ (how is up to the
-#     implementation; only the result is checked).
-#
 # Build, node start/stop and topic helpers: node_helper.bash (the repo is
 # colcon-built once per container run from a writable copy; each node test
 # has its own ROS_DOMAIN_ID and stops the node in teardown).
@@ -79,32 +64,31 @@ sys.exit("no package " + os.environ["PKG"])
 
 # --- running node ------------------------------------------------------------
 
-@test "ros2 launch (namespace /t): /t/ros_node subscribes input/in, publishes output/out" {
+@test "ros2 launch under /t subscribes to both segmentation inputs and publishes result" {
   start_launch
   wait_for_endpoints
   echo "subscribers: ${SUBS}"
   echo "publishers:  ${PUBS}"
-  [ "${SUBS}" = "${IN_TOPIC}" ]
-  [ "${PUBS}" = "${OUT_TOPIC}" ]
+  [ "${SUBS}" = "$(printf '%s\n' "${MARK_A_TOPIC}" "${MARK_B_TOPIC}")" ]
+  [ "${PUBS}" = "${RESULT_TOPIC}" ]
+  roundtrip "$(repo_frame)"
 }
 
-@test "ros2 launch: output is the input with the repo param file's prefix" {
-  local prefix
-  prefix="$(prefix_in "${RS_SRC}/config/ros_node.param.yaml")"
-  [ -n "${prefix}" ] || { echo "repo param file has an empty processing.prefix"; false; }
-  start_launch
-  roundtrip hello
-  echo "prefix=[${prefix}] received=[${RECEIVED}]"
-  [ "${RECEIVED}" = "${prefix}hello" ]
+@test "ros2 run overrides both segmentation topics and the result topic" {
+  MARK_A_TOPIC=/t/synthetic/a
+  MARK_B_TOPIC=/t/synthetic/b
+  RESULT_TOPIC=/t/synthetic/result
+  start_run --params-file "$(repo_params)" -p "topics.input.mark_a:=${MARK_A_TOPIC}" \
+    -p "topics.input.mark_b:=${MARK_B_TOPIC}" -p "topics.output.result:=${RESULT_TOPIC}"
+  wait_for_endpoints
+  [ "${SUBS}" = "$(printf '%s\n' "${MARK_A_TOPIC}" "${MARK_B_TOPIC}")" ]
+  [ "${PUBS}" = "${RESULT_TOPIC}" ]
+  roundtrip "$(repo_frame)"
 }
 
-@test "ros2 run with -p processing.prefix:=X overrides the param file" {
-  local params
-  params="$(repo_params)"
-  start_run --params-file "${params}" -p processing.prefix:=X
-  roundtrip hello
-  echo "received=[${RECEIVED}]"
-  [ "${RECEIVED}" = "Xhello" ]
+@test "ros2 run with -p body_frame_id overrides the param file" {
+  start_run --params-file "$(repo_params)" -p body_frame_id:=synthetic_cli
+  roundtrip synthetic_cli
 }
 
 @test "ros2 run without a param file: exits non-zero and logs a missing parameter" {
@@ -132,25 +116,18 @@ for n in walk(yaml.safe_load(open(sys.argv[1]))["/**"]["ros__parameters"], ""):
     { echo "log names none of: ${names}"; false; }
 }
 
-@test "ros2 run with a param file lacking processing.prefix: fails naming it" {
+@test "ros2 run with a param file lacking body_frame_id: fails naming it" {
   require_build
   local params partial="${BATS_TEST_TMPDIR}/partial.param.yaml"
   params="$(repo_params)"
-  python3 -c '
-import sys, yaml
-d = yaml.safe_load(open(sys.argv[1]))
-del d["/**"]["ros__parameters"]["processing"]["prefix"]
-if not d["/**"]["ros__parameters"]["processing"]:
-    del d["/**"]["ros__parameters"]["processing"]
-yaml.safe_dump(d, open(sys.argv[2], "w"))
-' "${params}" "${partial}"
+  without_body_frame "${params}" "${partial}"
   run timeout --signal=INT --kill-after=5 30 ros2 run "${PKG}" ros_node \
     --ros-args -r __ns:=/t --params-file "${partial}"
   echo "exit=${status}"
   echo "${output}"
   [ "${status}" -ne 0 ]
   [ "${status}" -ne 124 ] && [ "${status}" -ne 137 ] || { echo "node did not exit by itself (timeout: exit ${status})"; false; }
-  grep -qF 'processing.prefix' <<<"${output}"
+  grep -qF 'body_frame_id' <<<"${output}"
 }
 
 # --- repo param file vs schema (gate) -----------------------------------------
@@ -171,18 +148,13 @@ yaml.safe_dump(d, open(sys.argv[2], "w"))
   [ "${status}" -eq 0 ]
 }
 
-@test "the schema requires processing.prefix" {
+@test "the schema requires body_frame_id" {
   [ -f "${RS_SRC}/config/ros_node.param.yaml" ] || { echo "missing config/ros_node.param.yaml"; false; }
   local partial="${BATS_TEST_TMPDIR}/partial.param.yaml"
-  python3 -c '
-import sys, yaml
-d = yaml.safe_load(open(sys.argv[1]))
-del d["/**"]["ros__parameters"]["processing"]["prefix"]
-yaml.safe_dump(d, open(sys.argv[2], "w"))
-' "${RS_SRC}/config/ros_node.param.yaml" "${partial}"
+  without_body_frame "${RS_SRC}/config/ros_node.param.yaml" "${partial}"
   run "${RS_SRC}/script/lint/param_schema.sh" "${partial}" "${RS_SRC}/schema/ros_node.schema.json"
   echo "exit=${status}"
   echo "${output}"
   [ "${status}" -eq 1 ]
-  grep -q 'prefix' <<<"${output}"
+  grep -q 'body_frame_id' <<<"${output}"
 }

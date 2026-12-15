@@ -11,8 +11,9 @@
 # timeout; node_teardown stops the node (and the launch process).
 
 NODE=/t/ros_node
-IN_TOPIC=/t/ros_node/input/in
-OUT_TOPIC=/t/ros_node/output/out
+MARK_A_TOPIC=/t/ros_node/input/mark_a
+MARK_B_TOPIC=/t/ros_node/input/mark_b
+RESULT_TOPIC=/t/ros_node/output/result
 NODE_WS="${RS_WS}/node_ws"
 NODE_SRC="${RS_WS}/node_src"
 
@@ -28,7 +29,7 @@ node_setup() {
   fi
   NODE_LOG="${BATS_TEST_TMPDIR}/node.log"
   NODE_PID=""
-  PUB_PID=""
+  PROBE_PID=""
   export ROS_DOMAIN_ID=$(($1 + BATS_TEST_NUMBER))
   export ROS_LOCALHOST_ONLY=1
 }
@@ -36,7 +37,7 @@ node_setup() {
 # Call from teardown().
 node_teardown() {
   local pid
-  for pid in "${PUB_PID}" "${NODE_PID}"; do
+  for pid in "${PROBE_PID}" "${NODE_PID}"; do
     [[ -n "${pid}" ]] || continue
     # GNU timeout leads its own process group: signal the whole group so
     # `ros2 launch` and the node it started both go.
@@ -102,15 +103,20 @@ repo_params() {
   echo "${f}"
 }
 
-# The processing.prefix value written in a param file.
-prefix_in() {
+repo_frame() {
   python3 -c '
 import sys, yaml
-p = yaml.safe_load(open(sys.argv[1]))["/**"]["ros__parameters"]["processing"]["prefix"]
-if not isinstance(p, str):
-    sys.exit("processing.prefix is not a string: %r" % (p,))
-print(p)
-' "$1"
+print(yaml.safe_load(open(sys.argv[1]))["/**"]["ros__parameters"]["body_frame_id"])
+' "${RS_SRC}/config/ros_node.param.yaml"
+}
+
+without_body_frame() {
+  python3 -c '
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+del d["/**"]["ros__parameters"]["body_frame_id"]
+yaml.safe_dump(d, open(sys.argv[2], "w"))
+' "$1" "$2"
 }
 
 # start_node <cmd...>: run cmd under timeout (its own process group), in
@@ -185,27 +191,8 @@ wait_for_endpoints() {
   return 1
 }
 
-# roundtrip <text>: publish std_msgs/String <text> on the input until one
-# message arrives on the output; prints the received data.
 roundtrip() {
-  local text="$1" got="${BATS_TEST_TMPDIR}/echo.out"
-  wait_for_endpoints || return 1
-  timeout --kill-after=5 30 ros2 topic echo --no-daemon --once --field data "${OUT_TOPIC}" std_msgs/msg/String \
-    >"${got}" 2>&1 &
-  local echo_pid=$!
-  timeout --signal=INT --kill-after=5 40 ros2 topic pub -r 2 "${IN_TOPIC}" std_msgs/msg/String \
-    "{data: '${text}'}" >/dev/null 2>&1 3>&- &
-  PUB_PID=$!
-  local rc=0
-  wait "${echo_pid}" || rc=$?
-  kill -INT "${PUB_PID}" 2>/dev/null || true
-  if [[ "${rc}" -ne 0 ]]; then
-    echo "no message on ${OUT_TOPIC} (echo exit ${rc}):"
-    cat "${got}"
-    dump_node_log
-    return 1
-  fi
-  # `--field data` prints the value, then a `---` separator. Read by the specs.
-  # shellcheck disable=SC2034
-  RECEIVED="$(sed '/^---$/d' "${got}")"
+  timeout --signal=INT --kill-after=5 35 python3 "${RS_SRC}/test/fixtures/mo_tools.py" \
+    "${2:-repo}" "${MARK_A_TOPIC}" "${MARK_B_TOPIC}" "${RESULT_TOPIC}" synthetic_optical_frame "$1" "${3:-1}" ||
+    { dump_node_log; return 1; }
 }

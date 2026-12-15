@@ -7,7 +7,7 @@ from rclpy.node import Node
 from vision_interfaces.msg import Instance, MarkOffset, MarkOffsetResult, SegmentationResult
 
 
-def segmentation(prompt, case, frame, rect, width=32):
+def segmentation(prompt, case, frame, rect, width=32, height=24):
     msg = SegmentationResult()
     msg.header.request_id = case
     msg.header.stamp.sec = 11
@@ -16,7 +16,7 @@ def segmentation(prompt, case, frame, rect, width=32):
     msg.prompt_name = prompt
     if rect is not None:
         x0, y0, x1, y1 = rect
-        data = bytearray(width * 24)
+        data = bytearray(width * height)
         for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1):
                 data[y * width + x] = 255
@@ -25,7 +25,7 @@ def segmentation(prompt, case, frame, rect, width=32):
         instance.confidence = 0.9
         instance.mask.encoding = 'mono8'
         instance.mask.width = instance.mask.step = width
-        instance.mask.height = 24
+        instance.mask.height = height
         instance.mask.data = bytes(data)
         msg.instances.append(instance)
     return msg
@@ -39,23 +39,32 @@ def wait(node, ready, error):
         rclpy.spin_once(node, timeout_sec=0.1)
 
 
-def exchange(node, case, topic_a, topic_b, output, frame):
+def inputs_for(case, topic_a, topic_b, frame):
+    if case == 'repo':
+        return [(topic_a, segmentation('A', case, frame, (702, 407, 716, 417), 900, 700)),
+                (topic_b, segmentation('B', case, frame, (248, 648, 254, 652), 900, 700))]
     inputs = [(topic_a, segmentation('A', case, frame,
                                     None if case == 'a_missing' else (6, 4, 20, 14)))]
     if case != 'single':
         inputs.append((topic_b, segmentation('B', case, frame,
                                              None if case == 'b_missing' else (22, 16, 28, 20),
                                              33 if case == 'invalid' else 32)))
+    return inputs
+
+
+def exchange(node, case, topic_a, topic_b, output, frame, count):
+    inputs = inputs_for(case, topic_a, topic_b, frame)
     pubs = [(node.create_publisher(SegmentationResult, topic, 10), msg)
             for topic, msg in inputs]
     results = []
     node.create_subscription(MarkOffsetResult, output, results.append, 10)
     wait(node, lambda: node.count_publishers(output) and
          all(pub.get_subscription_count() for pub, _ in pubs), 'node endpoints never matched')
-    for pub, msg in pubs:
-        pub.publish(msg)
-    wait(node, lambda: results, f'no result on {output}')
-    return results[0]
+    for _ in range(count):
+        for pub, msg in pubs:
+            pub.publish(msg)
+    wait(node, lambda: len(results) >= count, f'expected {count} results on {output}')
+    return results
 
 
 def check_mark(mark, offsets, diagnostics):
@@ -73,6 +82,7 @@ def check_mark(mark, offsets, diagnostics):
 
 def check(result, case, optical, body):
     status = {
+        'repo': MarkOffsetResult.STATUS_OK,
         'body': MarkOffsetResult.STATUS_OK,
         'optical': MarkOffsetResult.STATUS_OK,
         'single': MarkOffsetResult.STATUS_OK,
@@ -95,7 +105,10 @@ def check(result, case, optical, body):
     missing = (math.nan,) * 3
     a = (0.01, 9.0, 6.0)
     b = (0.01, 20.0, 25.0)
-    if case == 'invalid':
+    if case == 'repo':
+        check_mark(result.marks[0], (math.nan, -0.02, 0.02), (0.01, 412.0, 702.0))
+        check_mark(result.marks[1], (math.nan, -0.005, -0.02), (0.01, 652.0, 251.0))
+    elif case == 'invalid':
         for mark in result.marks:
             check_mark(mark, missing, missing)
     elif case == 'optical':
@@ -112,12 +125,12 @@ def check(result, case, optical, body):
             check_mark(result.marks[1], (math.nan, -0.005, -0.02), b)
 
 
-def main(case, topic_a, topic_b, output, optical, body):
+def main(case, topic_a, topic_b, output, optical, body, count=1):
     rclpy.init()
     node = Node('mo_driver')
     try:
-        result = exchange(node, case, topic_a, topic_b, output, optical)
-        check(result, case, optical, body)
+        for result in exchange(node, case, topic_a, topic_b, output, optical, int(count)):
+            check(result, case, optical, body)
     finally:
         node.destroy_node()
         rclpy.shutdown()
