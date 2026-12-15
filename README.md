@@ -72,6 +72,14 @@ start_period = "30s"
 
 `<install>` 換成容器裡 colcon install 目錄下的 `node_ros`。
 
+## runtime 映像
+
+`builder` 用 release 模式編譯節點。`runtime` 從 `ros:humble-ros-core` 建置，啟動時依序載入原始碼編譯的介面套件（`/opt/interfaces/install`）和節點（`/opt/app/install`）。可直接執行 `docker run --rm <image> ros2 launch node_ros ros_node.launch.xml`。
+
+`BASE_IMAGE` 和 `RUNTIME_IMAGE` 必須使用同一個 ROS 版本。切換版本時，請在 `setup.toml` 同步更新兩者。CI 的映像測試會將所有 `[[build.args]]` 傳給 Docker。
+
+`runtime-test` 會用 `ros2 run` 和 `ros2 launch` 驗證節點就緒，逐一檢查 `ros-env` 編入的介面套件是否有 C typesupport 函式庫，並用 `ldd` 檢查 `lib/node_ros/` 下每個 ELF 執行檔。缺少函式庫、符號版本或找不到 ELF 執行檔時，建置會失敗。
+
 ## 核心與 node_ros 模組
 
 `node_core` 是純 Rust 核心，不能依賴 rclrs 或任何 ROS crate，所以不需要 ROS 環境就能建置和測試。核心只透過 `log` crate 回報，由 ROS 層轉送到 ROS logging；核心看不到參數，參數由 ROS 層讀出後交給它。範例處理 `Prefixer::process` 回傳 `prefix + input`（prefix 來自參數 `processing.prefix`），輸入為空時照樣處理，並寫一筆 warn。
@@ -130,7 +138,7 @@ readiness.finish()?;
 
 ### shutdown
 
-rclrs 不裝 signal handler，沒有處理時 SIGINT／SIGTERM 的預設動作會在 `spin` 回傳前就結束 process，之後的步驟（例如刪就緒檔）都不會執行。`shutdown::halt_on_signals(executor.commands().clone())` 在 spin 前呼叫一次：第一個 SIGINT 或 SIGTERM 讓 executor 停止 spin，`spin` 正常回傳。每個 handler 觸發後就重設（`SA_RESETHAND`），同一種 signal 再來一次就走預設動作，卡住的 node 還是能中斷；SIGINT 之後的 SIGTERM（或反過來）仍會被接住，但不再做任何事。
+在第一次 `spin` 前呼叫一次 `shutdown::halt_on_signals(executor.commands().clone())`。每次收到 SIGINT 或 SIGTERM，executor 都會排入停止工作，讓 `spin` 正常回傳，節點就能清除就緒檔。在首次 `spin` 前或兩次 `spin` 之間收到的訊號會在下一次 `spin` 處理。
 
 ### node_ready
 

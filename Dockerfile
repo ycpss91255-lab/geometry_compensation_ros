@@ -14,12 +14,8 @@
 # Stages:
 #   sys           - User/group, locale, timezone
 #   devel-base    - Development tools and packages
-#   builder       - Compile/build stage (optional; opt-in for runtime split, keeps source)
 #   devel         - Application-specific tools + entrypoint
 #   devel-test    - Lint + bats smoke test (ephemeral, discarded after build)
-#   runtime-base  - Minimal runtime base (sudo + tini + ldd-driven libs), optional
-#   runtime       - Minimal runtime image (COPY --from=builder install trees), optional
-#   runtime-test  - Runtime install-check + bats smoke (ephemeral, optional)
 #
 # The generalized `-test` stage rule: EVERY `-test` stage is
 #   `FROM <the real stage it tests>` (devel-test FROM devel,
@@ -206,6 +202,7 @@ ARG BASE_IMAGE="ubuntu:24.04"
 # unset value resolves an empty base image and fails the build loudly
 # rather than silently reusing a stale, wrong-version local image.
 ARG TEST_TOOLS_IMAGE
+ARG RUNTIME_IMAGE="ros:humble-ros-core"
 
 ############################## sys ##############################
 # hadolint ignore=DL3006
@@ -748,314 +745,68 @@ USER "${USER}"
 
 RUN bats /smoke_test/
 
-############################## builder + runtime split (optional) ##############################
-# Three concrete stages for repos that need a separate runtime image
-# (compiled binaries / generated artifacts to ship without dev deps).
-# Lessons lifted from ycpss91255-lab/ros1_bridge#60 PR -- empirically
-# saved ~1.1 GB/arch on that repo's runtime image.
-#
-# Three rules, all of which the previous commented-out hint was silent on:
-#
-# 1. `runtime` MUST NOT be `FROM devel`. ros1_bridge had
-#    `FROM devel AS runtime` which forced devel to delete its source
-#    trees in the same RUN that built them (otherwise runtime carried
-#    the bloat). Result: devel was unusable for the standard
-#    "edit source, rebuild, retest" workflow. The fix is the
-#    conventional split: builder keeps source, devel inherits builder,
-#    runtime starts from a fresh base and only `COPY --from=builder`
-#    the install trees.
-#
-# 2. Runtime apt: install only the libs `ldd` proves are missing.
-#    Don't bulk-install builder deps "to be safe" -- that defeats the
-#    point. Identify the gap empirically:
-#      docker run --rm -it <builder-image> bash
-#      ldd /opt/<framework>/lib/*.so | grep "not found"
-#      dpkg -S <missing.so>     # map back to apt package name
-#    For ros1_bridge the gap was a small set:
-#    libboost-{chrono,filesystem,program_options,thread}, libpoco-foundation,
-#    libgpgme. Note the cross-distro suffix split: noble adds `t64`
-#    (time_t-64bit) on some packages, jammy does not -- handle with a
-#    `case "${BASE_IMAGE}"` or `case "${UBUNTU_CODENAME}"` branch.
-#
-# 3. `source FILE` in entrypoints needs a trailing `--`. Bash's
-#    `source FILE` (without explicit args) propagates the calling
-#    script's positional parameters to the sourced file. Frameworks
-#    that re-forward them (ROS 1's catkin/_setup_util.py is the
-#    canonical case) then see CMD's `--flag` as their own argparse
-#    input, print usage to stdout, and the wrapper sources that usage
-#    as shell -- container dies with `setup.sh.<rand>: line 1:
-#    usage:: command not found`, exit 127. Pass `--` explicitly:
-#      source /opt/<framework>/setup.bash --
-#    Document this in script/entrypoint.sh; add a smoke test that runs
-#    the runtime image with `--help` as CMD and asserts a sensible
-#    exit, not 127.
-#
-# To enable: uncomment the three blocks below and change `devel` above
-# from `FROM devel-base AS devel` to `FROM builder AS devel` so devel
-# inherits builder's build artifacts (without re-installing build
-# deps). That is the whole action -- main.yaml needs no edit. The CI
-# worker reads THIS file to decide whether to build the runtime pair,
-# so the stages you declare here are the ones it builds, and there is
-# no second declaration that can disagree with them. Uncomment both
-# runtime and runtime-test or neither: half a pair fails the build
-# with a message naming the missing stage.
+FROM rust-base AS builder
 
-############################## builder (optional) ##############################
-# FROM devel-base AS builder
-#
-# ARG DEBIAN_FRONTEND=noninteractive
-# # ARG is not inherited across FROM: a builder that downloads a
-# # per-architecture toolchain declares its own `ARG TARGETARCH` (no default)
-# # and maps it, per the TARGETARCH convention in the devel stage above.
-#
-# # Build-time deps. KEEP source / build intermediates -- devel
-# # inherits this stage for the dev workflow, and runtime
-# # COPY --from=builder only the install trees (not the source).
-# RUN /usr/local/libexec/base/apt-retry.sh 4 15 -- apt-get install -y --no-install-recommends \
-#         build-essential \
-#         cmake \
-#         pkg-config \
-#         python3-dev \
-#         && \
-#     apt-get clean && \
-#     rm -rf /var/lib/apt/lists/* && \
-#     dpkg-query -W > /usr/local/share/base/packages.txt
-#
-# # Fetch + build (example: a colcon workspace).
-# WORKDIR /build_ws
-# COPY src/ /build_ws/src/
-# RUN /usr/local/libexec/base/apt-retry.sh 4 15 -- rosdep install --from-paths ./src --ignore-src -y && \
-#     apt-get clean && \
-#     rm -rf /var/lib/apt/lists/* && \
-#     dpkg-query -W > /usr/local/share/base/packages.txt
-# RUN colcon build --install-base /build_ws/install
-# # IMPORTANT: do NOT rm -rf source/build trees here. devel needs them
-# # for the rebuild workflow; runtime only pulls /build_ws/install via
-# # COPY --from=builder, so the source weight never lands in runtime.
+SHELL ["/bin/bash", "-x", "-euo", "pipefail", "-c"]
 
-############################## runtime-base + runtime (optional) ##############################
-# FROM ${BASE_IMAGE} AS runtime-base
-#
-# ARG DEBIAN_FRONTEND=noninteractive
-# # runtime-base is a FRESH ${BASE_IMAGE}: it inherits nothing the sys
-# # stage wrote, so the reproducibility manifest and the OCI base labels
-# # have to be re-emitted here or the runtime image -- the one image of
-# # this graph that actually ships -- becomes the only one that cannot say
-# # what it was built from. Same bare re-declaration, same reason (the
-# # pre-FROM ARG is FROM-scope only). Note this block runs under /bin/sh,
-# # not the bash SHELL sys sets, so keep it POSIX -- which `${VAR##...}`
-# # is. Bare here, unlike sys: /bin/sh carries no `-u`.
-# ARG BASE_IMAGE
-# ARG BASE_IMAGE_DIGEST
-#
-# # The same fresh FROM drops `ARG TARGETARCH` too. A runtime stage that
-# # fetches a per-architecture artifact declares and maps it here again,
-# # per the TARGETARCH convention in the devel stage above.
-#
-# # Minimal runtime apt: sudo (entrypoint usually needs it), tini
-# # (PID 1 signal-handler), plus the ldd-identified shared libs that
-# # the install trees need. Keep this list short -- bloat here
-# # defeats the purpose of the builder/runtime split. A fresh
-# # ${BASE_IMAGE} lacks the apt retry helper and config sys copies in,
-# # base#1602.
-# COPY --chmod=0755 .base/dist/script/docker/build/apt-retry.sh /usr/local/libexec/base/apt-retry.sh
-# COPY .base/dist/script/docker/build/80-base-retries /etc/apt/apt.conf.d/80-base-retries
-# RUN /usr/local/libexec/base/apt-retry.sh 4 15 -- apt-get install -y --no-install-recommends \
-#         sudo \
-#         tini \
-#         # libboost-chrono1.74.0 \
-#         # libboost-filesystem1.74.0 \
-#         # libpoco-foundation70 \
-#         # libgpgme11 \
-#         && \
-#     apt-get clean && \
-#     rm -rf /var/lib/apt/lists/* && \
-#     mkdir -p /usr/local/share/base && \
-#     _ref_digest=""; \
-#     case "${BASE_IMAGE}" in \
-#       *@sha256:*) _ref_digest="sha256:${BASE_IMAGE##*@sha256:}" ;; \
-#     esac; \
-#     { \
-#       echo "base_image_ref=${BASE_IMAGE}"; \
-#       if [ -n "${_ref_digest}" ]; then \
-#         echo "base_image_pin=digest"; \
-#       else \
-#         echo "base_image_pin=none"; \
-#       fi; \
-#       echo "base_image_digest=${BASE_IMAGE_DIGEST}"; \
-#       sed -n 's/^PRETTY_NAME=/base_os=/p' /etc/os-release; \
-#     } > /usr/local/share/base/base-image.env && \
-#     dpkg-query -W > /usr/local/share/base/packages.txt
-#
-# LABEL org.opencontainers.image.base.name="${BASE_IMAGE}" \
-#       org.opencontainers.image.base.digest="${BASE_IMAGE_DIGEST}"
-#
-# FROM runtime-base AS runtime
-#
-# ARG USER="${USER_NAME}"
-# ARG GROUP="${USER_GROUP}"
-#
-# # Pull only the install artifacts out of builder. Source / build
-# # intermediates stay in builder (and devel, transitively); runtime
-# # carries only what the binary needs to execute.
-# COPY --from=builder /build_ws/install /opt/app/install
-#
-# COPY --chmod=0755 script/entrypoint.sh /entrypoint.sh
-# # base's runtime helpers AND the orchestrator. Runtime starts from a
-# # fresh BASE_IMAGE so the devel stage's COPY is NOT inherited: this
-# # one is required, not optional, because the ENTRYPOINT below is the
-# # orchestrator and it lives in this directory. It also carries the
-# # [logging] local_path tee and the [lifecycle] watchdog into the
-# # runtime image, both still no-ops until their knob is set.
-# COPY --chmod=0755 .base/dist/script/docker/runtime/ /usr/local/lib/base/
-#
-# # (Optional) Interactive-shell env source for `docker exec`.
-# #
-# # The repo env (e.g. ROS `ros2`) has to reach THREE kinds of process
-# # via THREE complementary mechanisms -- this is not a base bug, just
-# # how the runtime stage is minimal:
-# #   1. PID 1 / the app (`ros2 launch`, exec'd directly, non-interactive):
-# #      only the ENTRYPOINT can source it. A directly-exec'd
-# #      non-interactive process never reads bashrc, so the entrypoint is
-# #      necessary and cannot be replaced by bashrc.
-# #   2. Interactive shells (`just docker exec -t runtime bash`, i.e.
-# #      `docker exec -it`): bashrc / ~/.bashrc.d/. devel wires this up;
-# #      the minimal runtime does NOT -- this is the gap closes.
-# #   3. Non-interactive ad-hoc exec (`docker exec ... ros2 ...`):
-# #      neither the entrypoint (exec bypasses it) nor bashrc
-# #      (non-interactive) applies. This case inherently needs an
-# #      explicit `source` or a `bash -ic` wrapper; do NOT bake env into
-# #      Dockerfile `ENV` (arch- and python-version-dependent
-# #      LD_LIBRARY_PATH / PYTHONPATH -- fragile; sourcing is canonical,
-# #      as upstream `ros:` images do).
-# #
-# # To give interactive `docker exec` shells the env WITHOUT dragging the
-# # full config/ COPY + bashrc.d machinery into the minimal runtime, drop
-# # one source line into the system-wide /etc/bash.bashrc (read by every
-# # interactive bash). base is ROS-agnostic, so the consumer supplies the
-# # ROS-specific line, e.g.:
-# #   RUN echo 'source /opt/ros/$ROS_DISTRO/setup.bash' >> /etc/bash.bashrc
-# # Heavier alternative: replicate devel's ~/.bashrc + ~/.bashrc.d/ wiring
-# # (COPY config/ + the bashrc append loop from the devel stage) so the
-# # SAME per-repo drop-ins (config/shell/bashrc.d/*.sh) apply in runtime
-# # too. Prefer the single-line /etc/bash.bashrc form to keep runtime
-# # minimal. Either way, this is interactive-only: PID 1 and
-# # non-interactive exec are unchanged.
-# USER "${USER}"
-# # WORKDIR interpolates only build-time ARG / ENV (not shell $HOME);
-# # for why the explicit ENV is required.
-# ENV HOME="/home/${USER_NAME}"
-# WORKDIR "${HOME}/work"
-# ENTRYPOINT ["/usr/local/lib/base/entrypoint.sh"]
-# CMD ["bash"]
+COPY interfaces.repos interfaces.packages /opt/interfaces/
+RUN interfaces-build /opt/interfaces/interfaces.repos \
+        /opt/interfaces/interfaces.packages /opt/interfaces && \
+    rm -rf /opt/interfaces/build /opt/interfaces/log
 
-############################## runtime-test (optional) ##############################
-# Install-check + bats smoke for the runtime image. Mirrors `FROM devel
-# AS devel-test` -- the generalized `-test` rule: stay
-# `FROM runtime` (the REAL minimal runtime under test) and `COPY
-# --from=test-tools-stage` the shared toolchain in. Ephemeral,
-# build-only, never pushed. CI builds this target after `target:
-# runtime`; build failure surfaces a smoke failure visibly in the GHA
-# log.
-#
-# Two smoke styles, both supported (use either or both):
-#   (a) ldd-based install-check via RUNTIME_SMOKE_CMD -- the bare,
-#       dependency-free default; proves the real runtime resolves every
-#       shared library its binaries need (the ros1_bridge#123
-#       false-green trap in the header).
-#   (b) Bats smoke against the real runtime -- COPY Bats in from
-#       test-tools-stage (exactly as devel-test does) and run a
-#       runtime-specific .bats suite. Lets the runtime image assert real
-#       behaviour (entrypoint, installed CLIs, library resolution) with
-#       the same harness devel-test uses, while still running INSIDE the
-#       genuine minimal runtime.
-#
-# Flavour-specific runtime test tooling (e.g. ROS colcon test / ament_*
-# / launch_testing) is the consumer's own job: `apt-get install` it in
-# THIS stage on top of the COPYed common toolchain. base ships only the
-# common toolchain, not a ROS-flavoured test image (scope).
-#
-# NOTE (build-worker prerequisite,): the moment runtime-test does
-# `COPY --from=test-tools-stage`, the test-tools image enters
-# runtime-test's build graph, so its build must receive the pinned
-# `TEST_TOOLS_IMAGE` build-arg too (not just devel-test). build-worker's
-# "Build runtime-test stage" step forwards it; a local `just docker build`
-# forwards its version-scoped `test-tools:<base-version>` tag.
-#
-# Default smoke command is generic install-check (USER set + bash on
-# PATH). Override per repo via `build_args: RUNTIME_SMOKE_CMD=<command>`
-# to test domain binaries.
-#
-# Constraint: command must be CLI-only -- no GUI tools that init
-# QApplication / OGRE on `--version` / `--help` (rqt, rviz2,
-# gazebo-classic). Prefer `<binary> --help`, `command -v <binary>`,
-# package manager queries (`ros2 pkg list | grep ...`, `rospack
-# find ...`) over invoking the GUI binary itself.
-#
-# `bash -c` wrapper required: `RUN ${ARG}` does word-splitting on the
-# substituted value and treats shell operators (&&, ||, etc.) as
-# literal arguments to the first word. Wrapping with
-# `bash -c "${RUNTIME_SMOKE_CMD}"` passes the value as a single string
-# for bash to parse, preserving operators, nested quotes, AND bash-only
-# constructs commonly used in install-checks: `source <bash-script>`
-# (and `. <bash-script>` against bash-syntax files like
-# `/opt/ros/$DISTRO/setup.bash`), `${var:-default}` style parameter
-# expansion, etc. An earlier `sh -c` wrapper (v0.21.1 through v0.23.0)
-# broke any override that sourced bash-syntax files because /bin/sh on
-# Debian/Ubuntu is dash, which has neither `source` nor bash parameter
-# expansion. bash is present in every Ubuntu/Debian-based runtime image
-# the template targets, so the bash dependency is safe.
-#
-# Only enable when the runtime stage above is also enabled.
-# build-worker.yaml resolves its runtime gate FROM this file, so the
-# two cannot disagree: leave both runtime and runtime-test commented
-# out and the worker skips both build steps on its own, with no
-# main.yaml edit. Declaring exactly one of the pair is drift and fails
-# the resolve step naming the missing stage.
-#
-# FROM runtime AS runtime-test
-#
-# # Style (a) -- ldd-based install-check (default, no toolchain needed).
-# #default smoke check includes an ldd-based missing-dep scan
-# # via the shipped smoke.sh (catches missing .so installs that the old
-# # 'whoami && bash --version' default silently passed -- e.g.
-# # libboost_regex.so absent in ros1_bridge#123).
-# COPY .base/dist/test/bats/smoke/smoke.sh /usr/local/lib/base/smoke.sh
-# ARG RUNTIME_SMOKE_CMD='whoami && bash --version && bash /usr/local/lib/base/smoke.sh'
-# # Inherit USER from runtime (non-root). install-check doesn't need
-# # privilege; if downstream override needs root, prefix with sudo.
-# RUN bash -c "${RUNTIME_SMOKE_CMD}"
-#
-# # Style (b) -- Bats smoke against the real runtime (opt-in). Same
-# # generalized pattern as devel-test: COPY Bats in from the pre-built
-# # test-tools image (NO re-download / re-install -- the cached
-# # multi-arch image devel-test already uses), then run a
-# # runtime-specific suite INSIDE the genuine minimal runtime. Requires
-# # the TEST_TOOLS_IMAGE build-arg to reach this stage's build (see the
-# # build-worker prerequisite note above).
-# #
-# # Stay non-root (inherit from runtime, so hadolint DL3002 is happy and
-# # the smoke runs as the real user). `COPY --from` already runs as root
-# # regardless of the current USER; the few writes into system paths use
-# # the runtime image's passwordless sudo rather than a `USER root`
-# # switch (which would have to be undone before the final RUN).
-# COPY --from=test-tools-stage /opt/bats /opt/bats
-# COPY --from=test-tools-stage /usr/lib/bats /usr/lib/bats
-# RUN sudo ln -sf /opt/bats/bin/bats /usr/local/bin/bats
-# ENV BATS_LIB_PATH="/usr/lib/bats"
-# # Runtime-specific bats suite (e.g. assert installed CLIs resolve,
-# # entrypoint exits 0 on --help, ldd clean). Keep it CLI-only -- no GUI
-# # binaries that init QApplication / OGRE. Same per-stage selective COPY
-# # as devel-test: only shared/ + this stage's runtime-test/, from both
-# # the template and the repo.
-# COPY .base/dist/test/bats/smoke/shared/       /smoke_test/
-# COPY .base/dist/test/bats/smoke/runtime-test/ /smoke_test/
-# COPY test/bats/smoke/shared/                  /smoke_test/
-# COPY test/bats/smoke/runtime-test/            /smoke_test/
-# # Flavour-specific runtime test deps are the consumer's job -- install
-# # them HERE on top of the common toolchain, e.g. for ROS:
-# #   RUN sudo /usr/local/libexec/base/apt-retry.sh 4 15 -- apt-get install -y --no-install-recommends \
-# #           python3-colcon-common-extensions \
-# #           && \
-# #       sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
-# RUN bats /smoke_test/
+WORKDIR /build_ws
+COPY Cargo.toml Cargo.lock src/
+COPY ros/ src/ros/
+COPY config/ src/config/
+COPY schema/ src/schema/
+COPY launch/ src/launch/
+
+RUN set +u && \
+    . "/opt/ros/${ROS_DISTRO}/setup.bash" && \
+    . /opt/interfaces/install/setup.bash && \
+    set -u && \
+    colcon build --base-paths src/ros \
+        --install-base /opt/app/install \
+        --cargo-args --release && \
+    find /opt/app/install -type d -path '*/share/*/rust' -prune -exec rm -rf {} +
+
+RUN awk '/^pub mod / {print $3}' build/*/release/build/ros-env-*/out/interfaces.rs | sort -u > /ros-env-packages
+
+# hadolint ignore=DL3006
+FROM ${RUNTIME_IMAGE} AS runtime
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+COPY --chmod=0755 .base/dist/script/docker/build/apt-retry.sh /usr/local/libexec/base/apt-retry.sh
+COPY .base/dist/script/docker/build/80-base-retries /etc/apt/apt.conf.d/80-base-retries
+RUN /usr/local/libexec/base/apt-retry.sh 4 15 -- apt-get install -y --no-install-recommends \
+        "ros-${ROS_DISTRO}-tf2-msgs" \
+        "ros-${ROS_DISTRO}-rosbag2-interfaces" \
+        && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/interfaces/install /opt/interfaces/install
+COPY --from=builder /opt/app/install /opt/app/install
+COPY --chmod=0755 script/entrypoint.sh /entrypoint.sh
+COPY --chmod=0755 .base/dist/script/docker/runtime/ /usr/local/lib/base/
+
+ENTRYPOINT ["/usr/local/lib/base/entrypoint.sh"]
+CMD ["bash"]
+
+FROM runtime AS runtime-test
+
+COPY --from=test-tools-stage /opt/bats /opt/bats
+COPY --from=test-tools-stage /usr/lib/bats /usr/lib/bats
+RUN ln -sf /opt/bats/bin/bats /usr/local/bin/bats
+
+ENV BATS_LIB_PATH="/usr/lib/bats"
+
+COPY .base/dist/test/bats/smoke/shared/       /smoke_test/
+COPY .base/dist/test/bats/smoke/runtime-test/ /smoke_test/
+COPY test/bats/smoke/shared/                  /smoke_test/
+COPY test/bats/smoke/runtime-test/            /smoke_test/
+COPY test/package_names.sh                    /smoke_test/
+COPY --from=builder /ros-env-packages          /smoke_test/
+
+RUN bats /smoke_test/
