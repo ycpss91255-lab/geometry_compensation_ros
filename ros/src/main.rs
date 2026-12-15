@@ -2,7 +2,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use node_core::Prefixer;
+use geometry_compensation_core::Prefixer;
 use node_ros::rclrs::*;
 use ros_env::std_msgs::msg::String as StringMsg;
 

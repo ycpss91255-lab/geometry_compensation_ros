@@ -1,4 +1,4 @@
-pub use node_core;
+pub use geometry_compensation_core;
 pub use rclrs;
 
 pub mod logging;

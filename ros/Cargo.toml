@@ -1,6 +1,6 @@
 [package]
 name = "node_ros"
-description = "ROS 2 adapter: wraps node_core with rclrs."
+description = "ROS 2 adapter: wraps geometry_compensation_core with rclrs."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+geometry_compensation_core.workspace = true
 libc.workspace = true
 log.workspace = true
-node_core.workspace = true
 rclrs.workspace = true
 ros-env.workspace = true
 
