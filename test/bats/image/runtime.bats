@@ -64,15 +64,67 @@ repo_source_hashes() {
   [ -z "${output}" ]
 }
 
-@test "runtime-test: ros-env smoke check rejects a missing C library and names it" {
-  local lib=libstd_msgs__rosidl_typesupport_c.so
+run_smoke_check_after() {
+  local check="$1" setup="$2"
   [ "$(rs_build_status "${RUNTIME_TEST_TAG}")" = 0 ]
   run rs_in "${RUNTIME_TEST_TAG}" -- "
-    rm \"/opt/ros/\${ROS_DISTRO}/lib/${lib}\" || exit 2
-    exec bats --tap --filter ros-env /smoke_test/"
-  echo "Removed ${lib} from the disposable container. Smoke exit=${status}"
+    set -e
+    ${setup}
+    exec bats --tap --filter ${check} /smoke_test/"
+  echo "Smoke exit=${status}"
   echo "${output}"
+}
+
+smoke_rejects_missing_lib() {
+  local check="$1" lib="$2"
+  run_smoke_check_after "${check}" "rm \"/opt/ros/\${ROS_DISTRO}/lib/${lib}\""
+  echo "Removed ${lib} from the disposable container."
   [ "${status}" -eq 1 ]
-  grep -E '^not ok [0-9]+ .*ros-env' <<<"${output}"
+  grep -E "^not ok [0-9]+ .*${check}" <<<"${output}"
   grep -F "${lib}" <<<"${output}"
+}
+
+@test "runtime-test: ros-env smoke check rejects a missing C library and names it" {
+  smoke_rejects_missing_lib ros-env libstd_msgs__rosidl_typesupport_c.so
+}
+
+@test "runtime-test: node-ldd smoke check rejects a missing executable dependency and names it" {
+  smoke_rejects_missing_lib node-ldd librcl_action.so
+}
+
+run_node_ldd_with_fixture() {
+  run_smoke_check_after node-ldd "
+    cd /opt/app/install/${PKG}/lib/${PKG}
+    $1"
+}
+
+@test "runtime-test: node-ldd names the executable and missing symbol version even when ldd succeeds" {
+  run_node_ldd_with_fixture '
+    sed "s/GLIBC_2[.]34/GLIBC_2.99/g" ros_node > newer_glibc
+    chmod +x newer_glibc
+    LC_ALL=C ldd ./newer_glibc 2>&1 | grep -q "GLIBC_2[.]99.*not found"'
+  [ "${status}" -eq 1 ]
+  grep -E '^not ok [0-9]+ .*node-ldd' <<<"${output}"
+  grep -F 'newer_glibc' <<<"${output}"
+  grep -F 'GLIBC_2.99' <<<"${output}"
+}
+
+run_node_ldd_with_script() {
+  run_node_ldd_with_fixture "
+    ${1:-}
+    printf '%s\\n' '#!/bin/sh' 'exit 0' > helper.sh
+    chmod +x helper.sh"
+}
+
+@test "runtime-test: node-ldd skips an executable shell script alongside ELF executables" {
+  run_node_ldd_with_script
+  [ "${status}" -eq 0 ]
+  grep -E '^ok [0-9]+ .*node-ldd' <<<"${output}"
+}
+
+@test "runtime-test: node-ldd rejects a package with only an executable shell script" {
+  run_node_ldd_with_script 'mv ./* /tmp/'
+  [ "${status}" -eq 1 ]
+  grep -E '^not ok [0-9]+ .*node-ldd' <<<"${output}"
+  grep -F "no ELF executables under lib/${PKG}" <<<"${output}"
 }
