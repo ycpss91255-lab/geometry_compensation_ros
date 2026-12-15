@@ -41,7 +41,7 @@ gate_workflows() {
   done
 }
 
-@test "the workflow with the gate job does not listen to merge_group" {
+@test "the workflow with the gate job listens to merge_group" {
   run gate_workflows
   echo "workflows with a gate job: ${output:-<none>}"
   [ -n "${output}" ]
@@ -51,7 +51,7 @@ gate_workflows() {
              (tag == "!!str" and . == "merge_group") or
              (tag == "!!seq" and any_c(. == "merge_group")) or
              (tag == "!!map" and has("merge_group"))
-           ) | not' "${f}"
+           )' "${f}"
   done
 }
 
