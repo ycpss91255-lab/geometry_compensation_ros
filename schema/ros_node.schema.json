@@ -84,14 +84,14 @@
           "properties": {
             "input": {
               "type": "object",
-              "properties": { "in": { "$ref": "#/definitions/topic" } },
-              "required": ["in"],
+              "properties": { "mark_a": { "$ref": "#/definitions/topic" }, "mark_b": { "$ref": "#/definitions/topic" } },
+              "required": ["mark_a", "mark_b"],
               "additionalProperties": false
             },
             "output": {
               "type": "object",
-              "properties": { "out": { "$ref": "#/definitions/topic" } },
-              "required": ["out"],
+              "properties": { "result": { "$ref": "#/definitions/topic" } },
+              "required": ["result"],
               "additionalProperties": false
             }
           },
@@ -103,29 +103,18 @@
           "properties": {
             "input": {
               "type": "object",
-              "properties": { "in": { "$ref": "#/definitions/qos" } },
-              "required": ["in"],
+              "properties": { "mark_a": { "$ref": "#/definitions/qos" }, "mark_b": { "$ref": "#/definitions/qos" } },
+              "required": ["mark_a", "mark_b"],
               "additionalProperties": false
             },
             "output": {
               "type": "object",
-              "properties": { "out": { "$ref": "#/definitions/qos" } },
-              "required": ["out"],
+              "properties": { "result": { "$ref": "#/definitions/qos" } },
+              "required": ["result"],
               "additionalProperties": false
             }
           },
           "required": ["input", "output"],
-          "additionalProperties": false
-        },
-        "processing": {
-          "type": "object",
-          "properties": {
-            "prefix": {
-              "type": "string",
-              "description": "Put in front of every message from input/in before it is published on output/out."
-            }
-          },
-          "required": ["prefix"],
           "additionalProperties": false
         },
         "mark_a": { "$ref": "#/definitions/mark" },
@@ -133,7 +122,7 @@
         "output_frame": { "type": "string", "enum": ["body", "optical"] },
         "body_frame_id": { "type": "string", "minLength": 1 }
       },
-      "required": ["topics", "qos", "processing", "mark_a", "mark_b", "output_frame", "body_frame_id"],
+      "required": ["topics", "qos", "mark_a", "mark_b", "output_frame", "body_frame_id"],
       "additionalProperties": false
     }
   },

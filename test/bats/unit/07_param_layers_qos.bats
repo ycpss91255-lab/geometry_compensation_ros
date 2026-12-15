@@ -20,6 +20,7 @@
 # (config/shell/) and a stray top-level file in the build copy.
 
 DEPLOY_ARG=deploy_param_file
+PORTS=(input.mark_a input.mark_b output.result)
 QOS_KEYS=(reliability durability history depth)
 
 setup_file() {
@@ -142,35 +143,31 @@ schema_check() {
 
 # --- parameter layers ----------------------------------------------------------
 
-@test "launch with deploy_param_file: the deployment file's prefix wins over the repo file" {
+@test "launch with deploy_param_file: the deployment file's body_frame_id wins over the repo file" {
   local deploy="${BATS_TEST_TMPDIR}/deploy.param.yaml"
-  # Only the prefix: every other parameter must still come from the repo file.
   cat >"${deploy}" <<'YAML'
 /**:
   ros__parameters:
-    processing:
-      prefix: "deploy: "
+    body_frame_id: synthetic_deploy
 YAML
   start_launch "${DEPLOY_ARG}:=${deploy}"
-  roundtrip hello
-  echo "received=[${RECEIVED}]"
-  [ "${RECEIVED}" = "deploy: hello" ]
+  roundtrip synthetic_deploy
 }
 
 @test "launch with deploy_param_file: the deployment file overrides a QoS parameter" {
   local deploy="${BATS_TEST_TMPDIR}/deploy.param.yaml" rel dur
-  rel="$(param_get "${REPO_CONFIG}" qos.output.out.reliability)"
-  dur="$(param_get "${REPO_CONFIG}" qos.output.out.durability)"
+  rel="$(param_get "${REPO_CONFIG}" qos.output.result.reliability)"
+  dur="$(param_get "${REPO_CONFIG}" qos.output.result.durability)"
   cat >"${deploy}" <<YAML
 /**:
   ros__parameters:
     qos:
       output:
-        out:
+        result:
           reliability: $(flip "${rel}")
 YAML
   start_launch "${DEPLOY_ARG}:=${deploy}"
-  expect_qos "${OUT_TOPIC}" PUBLISHER "$(flip "${rel}")" "${dur}"
+  expect_qos "${RESULT_TOPIC}" PUBLISHER "$(flip "${rel}")" "${dur}"
 }
 
 @test "repo file < deployment file < -p: -p wins (ros2 run)" {
@@ -178,34 +175,27 @@ YAML
   cat >"${deploy}" <<'YAML'
 /**:
   ros__parameters:
-    processing:
-      prefix: "deploy: "
+    body_frame_id: synthetic_deploy
 YAML
   start_run --params-file "$(repo_params)" --params-file "${deploy}" \
-    -p processing.prefix:=cli
-  roundtrip hello
-  echo "received=[${RECEIVED}]"
-  [ "${RECEIVED}" = "clihello" ]
+    -p body_frame_id:=synthetic_cli
+  roundtrip synthetic_cli
 }
 
-@test "repo param file: topics.input.in = ~/input/in, topics.output.out = ~/output/out, no port data" {
-  local v
-  v="$(param_get "${REPO_CONFIG}" topics.input.in)" || { echo "missing topics.input.in"; return 1; }
-  [ "${v}" = "~/input/in" ] || { echo "topics.input.in=${v}"; return 1; }
-  v="$(param_get "${REPO_CONFIG}" topics.output.out)" || { echo "missing topics.output.out"; return 1; }
-  [ "${v}" = "~/output/out" ] || { echo "topics.output.out=${v}"; return 1; }
-  local p
-  for p in topics.input.data topics.output.data qos.input.data qos.output.data; do
-    if param_get "${REPO_CONFIG}" "${p}" >/dev/null 2>&1; then
-      echo "old port still in the repo param file: ${p}"
-      return 1
-    fi
-  done
+@test "repo topics and QoS expose only mark_a, mark_b and result" {
+  python3 -c '
+import sys, yaml
+params = yaml.safe_load(open(sys.argv[1]))["/**"]["ros__parameters"]
+for direction, ports in (("input", {"mark_a", "mark_b"}), ("output", {"result"})):
+    assert params["topics"][direction] == {p: f"~/{direction}/{p}" for p in ports}, params["topics"]
+    assert set(params["qos"][direction]) == ports, params["qos"]
+' "${REPO_CONFIG}"
 }
 
-@test "schema requires topics.input.in and topics.output.out" {
+@test "schema requires both mark topics and the result topic" {
   local p f
-  for p in topics.input.in topics.output.out; do
+  for p in "${PORTS[@]}"; do
+    p="topics.${p}"
     f="${BATS_TEST_TMPDIR}/no_${p}.param.yaml"
     param_edit "${REPO_CONFIG}" "${f}" "${p}"
     schema_check "${f}"
@@ -215,9 +205,9 @@ YAML
 
 # --- QoS: param file and schema -------------------------------------------------
 
-@test "repo param file sets qos.input.in.* and qos.output.out.* ({reliability,durability,history,depth})" {
+@test "repo param file sets QoS for both marks and the result ({reliability,durability,history,depth})" {
   local dp key v
-  for dp in input.in output.out; do
+  for dp in "${PORTS[@]}"; do
     for key in "${QOS_KEYS[@]}"; do
       v="$(param_get "${REPO_CONFIG}" "qos.${dp}.${key}" 2>/dev/null)" ||
         { echo "missing qos.${dp}.${key}"; return 1; }
@@ -228,7 +218,7 @@ YAML
 
 @test "schema requires every qos.<dir>.<port>.* key" {
   local dp key f
-  for dp in input.in output.out; do
+  for dp in "${PORTS[@]}"; do
     for key in "${QOS_KEYS[@]}"; do
       f="${BATS_TEST_TMPDIR}/no_${dp}_${key}.param.yaml"
       param_edit "${REPO_CONFIG}" "${f}" "qos.${dp}.${key}"
@@ -241,7 +231,7 @@ YAML
 
 @test "schema rejects reliability/durability/history values outside the enum" {
   local dp key f
-  for dp in input.in output.out; do
+  for dp in "${PORTS[@]}"; do
     for key in reliability durability history; do
       f="${BATS_TEST_TMPDIR}/bad_${dp}_${key}.param.yaml"
       param_edit "${REPO_CONFIG}" "${f}" "qos.${dp}.${key}" bogus
@@ -254,7 +244,7 @@ YAML
 
 @test "schema rejects depth 0, a negative depth and a non-integer depth" {
   local dp v f n=0
-  for dp in input.in output.out; do
+  for dp in "${PORTS[@]}"; do
     for v in 0 -1 2.5 '"ten"'; do
       n=$((n + 1))
       f="${BATS_TEST_TMPDIR}/depth_${n}.param.yaml"
@@ -268,7 +258,7 @@ YAML
 
 @test "schema accepts the other value of each two-valued policy" {
   local dp key v f
-  for dp in input.in output.out; do
+  for dp in "${PORTS[@]}"; do
     for key in reliability durability; do
       v="$(param_get "${REPO_CONFIG}" "qos.${dp}.${key}")"
       f="${BATS_TEST_TMPDIR}/alt_${dp}_${key}.param.yaml"
@@ -283,43 +273,45 @@ YAML
 
 @test "publisher and subscription QoS match the repo param file (topic info -v)" {
   start_run --params-file "$(repo_params)"
-  expect_qos "${OUT_TOPIC}" PUBLISHER \
-    "$(param_get "${REPO_CONFIG}" qos.output.out.reliability)" \
-    "$(param_get "${REPO_CONFIG}" qos.output.out.durability)"
-  expect_qos "${IN_TOPIC}" SUBSCRIPTION \
-    "$(param_get "${REPO_CONFIG}" qos.input.in.reliability)" \
-    "$(param_get "${REPO_CONFIG}" qos.input.in.durability)"
+  expect_qos "${RESULT_TOPIC}" PUBLISHER \
+    "$(param_get "${REPO_CONFIG}" qos.output.result.reliability)" \
+    "$(param_get "${REPO_CONFIG}" qos.output.result.durability)"
+  expect_qos "${MARK_A_TOPIC}" SUBSCRIPTION \
+    "$(param_get "${REPO_CONFIG}" qos.input.mark_a.reliability)" \
+    "$(param_get "${REPO_CONFIG}" qos.input.mark_a.durability)"
+  expect_qos "${MARK_B_TOPIC}" SUBSCRIPTION \
+    "$(param_get "${REPO_CONFIG}" qos.input.mark_b.reliability)" \
+    "$(param_get "${REPO_CONFIG}" qos.input.mark_b.durability)"
 }
 
-@test "-p qos.output.out.reliability/durability changes the publisher QoS" {
+@test "-p qos.output.result.reliability/durability changes the publisher QoS" {
   local rel dur
-  rel="$(flip "$(param_get "${REPO_CONFIG}" qos.output.out.reliability)")"
-  dur="$(flip "$(param_get "${REPO_CONFIG}" qos.output.out.durability)")"
+  rel="$(flip "$(param_get "${REPO_CONFIG}" qos.output.result.reliability)")"
+  dur="$(flip "$(param_get "${REPO_CONFIG}" qos.output.result.durability)")"
   start_run --params-file "$(repo_params)" \
-    -p "qos.output.out.reliability:=${rel}" -p "qos.output.out.durability:=${dur}"
-  expect_qos "${OUT_TOPIC}" PUBLISHER "${rel}" "${dur}"
+    -p "qos.output.result.reliability:=${rel}" -p "qos.output.result.durability:=${dur}"
+  expect_qos "${RESULT_TOPIC}" PUBLISHER "${rel}" "${dur}"
 }
 
-@test "-p qos.output.out.reliability:=best_effort makes the publisher BEST_EFFORT" {
-  start_run --params-file "$(repo_params)" -p qos.output.out.reliability:=best_effort
-  expect_qos "${OUT_TOPIC}" PUBLISHER best_effort \
-    "$(param_get "${REPO_CONFIG}" qos.output.out.durability)"
+@test "-p qos.output.result.reliability:=best_effort makes the publisher BEST_EFFORT" {
+  start_run --params-file "$(repo_params)" -p qos.output.result.reliability:=best_effort
+  expect_qos "${RESULT_TOPIC}" PUBLISHER best_effort \
+    "$(param_get "${REPO_CONFIG}" qos.output.result.durability)"
 }
 
-@test "-p qos.input.in.reliability/durability changes the subscription QoS" {
-  local rel dur
-  rel="$(flip "$(param_get "${REPO_CONFIG}" qos.input.in.reliability)")"
-  dur="$(flip "$(param_get "${REPO_CONFIG}" qos.input.in.durability)")"
+@test "-p sets reliability and durability independently on the two mark subscriptions" {
   start_run --params-file "$(repo_params)" \
-    -p "qos.input.in.reliability:=${rel}" -p "qos.input.in.durability:=${dur}"
-  expect_qos "${IN_TOPIC}" SUBSCRIPTION "${rel}" "${dur}"
+    -p qos.input.mark_a.reliability:=best_effort -p qos.input.mark_a.durability:=volatile \
+    -p qos.input.mark_b.reliability:=reliable -p qos.input.mark_b.durability:=transient_local
+  expect_qos "${MARK_A_TOPIC}" SUBSCRIPTION best_effort volatile
+  expect_qos "${MARK_B_TOPIC}" SUBSCRIPTION reliable transient_local
 }
 
 @test "a param file without a qos.<dir>.<port>.* key: node fails naming it" {
   require_build
   local params dp key f
   params="$(repo_params)"
-  for dp in input.in output.out; do
+  for dp in "${PORTS[@]}"; do
     for key in "${QOS_KEYS[@]}"; do
       f="${BATS_TEST_TMPDIR}/no_${dp}_${key}.param.yaml"
       param_edit "${params}" "${f}" "qos.${dp}.${key}"
@@ -337,12 +329,12 @@ YAML
 @test "an invalid QoS value at start: node fails naming the parameter" {
   require_build
   run timeout --signal=INT --kill-after=5 30 ros2 run "${PKG}" ros_node --ros-args -r __ns:=/t \
-    --params-file "$(repo_params)" -p qos.output.out.reliability:=bogus
+    --params-file "$(repo_params)" -p qos.output.result.reliability:=bogus
   echo "exit=${status}"
   echo "${output}"
   [ "${status}" -ne 0 ]
   [ "${status}" -ne 124 ] && [ "${status}" -ne 137 ] || { echo "node did not exit by itself (timeout: exit ${status})"; false; }
-  grep -qF 'qos.output.out.reliability' <<<"${output}"
+  grep -qF 'qos.output.result.reliability' <<<"${output}"
 }
 
 # --- install: only top-level config/*.param.yaml -------------------------------
