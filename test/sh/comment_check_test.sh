@@ -37,9 +37,10 @@ fi
 if [ ! -f "$COMMENT_CHECK_PATHS" ]; then
 	fail "$COMMENT_CHECK_PATHS does not exist"
 else
-	for p in core ros; do
-		grep -qxE "$p/?" "$COMMENT_CHECK_PATHS" || fail "$COMMENT_CHECK_PATHS: missing entry '$p'"
-	done
+	grep -qxE "ros/?" "$COMMENT_CHECK_PATHS" || fail "$COMMENT_CHECK_PATHS: missing entry 'ros'"
+	if grep -qxE "core/?" "$COMMENT_CHECK_PATHS"; then
+		fail "$COMMENT_CHECK_PATHS: unexpected template entry 'core'"
+	fi
 fi
 
 run_check "$FIX/clean"

@@ -16,15 +16,14 @@ setup() {
   grep -qx rclrs <<<"${output}"
 }
 
-@test "ros crate depends on the core crate" {
-  local ros core
+@test "ros crate depends directly on the Git core crate" {
+  local ros
   ros="$(rs_member_name ros)"
-  core="$(rs_member_name core)"
-  run bash -c "cargo tree --manifest-path '$(rs_stage_src)/Cargo.toml' -p '${ros}' \
-    --edges normal --depth 1 --prefix none --format '{p}' | awk '{print \$1}'"
+  run cargo tree --locked --manifest-path "$(rs_stage_src)/Cargo.toml" -p "${ros}" \
+    --edges normal --depth 1 --prefix none --format '{p}'
   echo "${output}"
   [ "${status}" -eq 0 ]
-  grep -qx "${core}" <<<"${output}"
+  grep -Eq "^${CORE} v[^ ]+ \(https://github[.]com/ycpss91255-lab/geometry_compensation[?](rev|tag)=" <<<"${output}"
 }
 
 @test "ros crate compiles in the image (cargo build, ROS env sourced)" {

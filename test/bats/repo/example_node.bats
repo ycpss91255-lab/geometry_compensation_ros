@@ -8,9 +8,9 @@ setup() {
   load test_helper
 }
 
-@test "param_no_default lint: ros/ and core/ are clean" {
+@test "param_no_default lint: the ros workspace member is clean" {
   cd "${RS_SRC}" || return 1
-  run sh script/lint/param_no_default.sh ros core
+  run sh script/lint/param_no_default.sh ros
   echo "exit=${status}"
   echo "${output}"
   [ "${status}" -eq 0 ]
