@@ -3,6 +3,8 @@ name: Main CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
@@ -26,45 +28,6 @@ jobs:
         run: ./script/local/lint.sh
       - name: Docker gate
         run: ./script/local/test.sh
-
-  merge:
-    name: merge
-    needs: gate
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      actions: write
-    steps:
-      - name: Merge with a merge commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          live=$(gh pr view "${PR}" --repo "${REPO}" --json isDraft,state \
-            --jq '"\(.isDraft) \(.state)"')
-          if [ "${live}" != "false OPEN" ]; then
-            exit 0
-          fi
-          gh pr merge "${PR}" --repo "${REPO}" --merge --match-head-commit "${HEAD_SHA}"
-          for issue in $(gh pr view "${PR}" --repo "${REPO}" --json closingIssuesReferences \
-            --jq '.closingIssuesReferences[].number'); do
-            state=$(gh issue view "${issue}" --repo "${REPO}" --json state --jq .state)
-            if [ "${state}" = "OPEN" ]; then
-              gh issue close "${issue}" --repo "${REPO}" --reason completed \
-                --comment "由 PR #${PR} 合併完成。"
-            fi
-          done
-          gh workflow run main.yaml --repo "${REPO}" --ref main
 
   notify:
     name: notify
