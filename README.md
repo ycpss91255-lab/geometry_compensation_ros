@@ -72,6 +72,14 @@ start_period = "30s"
 
 `<install>` 換成容器裡 colcon install 目錄下的 `node_ros`。
 
+## runtime 映像
+
+`builder` 用 release 模式編譯節點。`runtime` 從 `ros:humble-ros-core` 建置，啟動時依序載入原始碼編譯的介面套件（`/opt/interfaces/install`）和節點（`/opt/app/install`）。可直接執行 `docker run --rm <image> ros2 launch node_ros ros_node.launch.xml`。
+
+`BASE_IMAGE` 和 `RUNTIME_IMAGE` 必須使用同一個 ROS 版本。切換版本時，請在 `setup.toml` 同步更新兩者。CI 的映像測試會將所有 `[[build.args]]` 傳給 Docker。
+
+`runtime-test` 會用 `ros2 run` 和 `ros2 launch` 驗證節點就緒，逐一檢查 `ros-env` 編入的介面套件是否有 C typesupport 函式庫，並用 `ldd` 檢查 `lib/node_ros/` 下每個 ELF 執行檔。缺少函式庫、符號版本或找不到 ELF 執行檔時，建置會失敗。
+
 ## 核心與 node_ros 模組
 
 `node_core` 是純 Rust 核心，不能依賴 rclrs 或任何 ROS crate，所以不需要 ROS 環境就能建置和測試。核心只透過 `log` crate 回報，由 ROS 層轉送到 ROS logging；核心看不到參數，參數由 ROS 層讀出後交給它。範例處理 `Prefixer::process` 回傳 `prefix + input`（prefix 來自參數 `processing.prefix`），輸入為空時照樣處理，並寫一筆 warn。
