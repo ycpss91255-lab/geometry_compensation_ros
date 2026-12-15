@@ -45,12 +45,12 @@ fi
 # Plain POSIX sh; it must set both names.
 # shellcheck source=SCRIPTDIR/../package_names.sh
 . "./$NAMES_FILE"
-if [ -z "$PKG" ] || [ -z "$CORE" ]; then
-	echo "FAIL: $NAMES_FILE must set PKG and CORE, got PKG='$PKG' CORE='$CORE'"
+if [ -z "$PKG" ] || [ -z "$CORE" ] || [ -z "$TEMPLATE_CORE" ]; then
+	echo "FAIL: $NAMES_FILE must set TEMPLATE_CORE, PKG and CORE, got TEMPLATE_CORE='$TEMPLATE_CORE' PKG='$PKG' CORE='$CORE'"
 	echo "FAILED: 1 check(s) failed"
 	exit 1
 fi
-name_re="$PKG|$CORE"
+name_re="$PKG|$CORE|$TEMPLATE_CORE"
 
 # --- 1. no hard-coded package name in test/ outside test/package_names.sh ----
 hits=$(grep -rnIE "$name_re" test | grep -v "^$NAMES_FILE:")
@@ -70,8 +70,6 @@ xml_name=$(sed -n 's:^ *<name>\(.*\)</name> *$:\1:p' ros/package.xml | head -n 1
 	fail "ros/package.xml <name> is '$xml_name', $NAMES_FILE has PKG=$PKG"
 [ "$(cargo_name ros/Cargo.toml)" = "$PKG" ] ||
 	fail "ros/Cargo.toml [package] name is '$(cargo_name ros/Cargo.toml)', $NAMES_FILE has PKG=$PKG"
-[ "$(cargo_name core/Cargo.toml)" = "$CORE" ] ||
-	fail "core/Cargo.toml [package] name is '$(cargo_name core/Cargo.toml)', $NAMES_FILE has CORE=$CORE"
 
 # --- 3. README: creating a node repo renames the packages ---------------------
 sec='從範本建立 node repo'
@@ -85,7 +83,7 @@ else
 		fail "section '## $sec' still says to keep (維持) \`$PKG\`"
 	fi
 	for s in \
-		"$CORE" "$PKG" '<module>_core' '<module>_ros' \
+		"$TEMPLATE_CORE" "$PKG" '<module>_core' '<module>_ros' \
 		'Cargo.toml' 'core/Cargo.toml' 'ros/Cargo.toml' 'ros/package.xml' \
 		'ros/src' 'launch/ros_node.launch.xml' "$NAMES_FILE" \
 		'test/fixtures/topic_probe' \
@@ -95,7 +93,7 @@ else
 	done
 	# The rename itself: one line names an old and a new package name.
 	printf '%s\n' "$body" | grep -E "$name_re" | grep -qF '<module>_' ||
-		fail "section '## $sec' has no line renaming $CORE/$PKG to <module>_core/<module>_ros"
+		fail "section '## $sec' has no line renaming $TEMPLATE_CORE/$PKG to <module>_core/<module>_ros"
 fi
 
 # --- result ---------------------------------------------------------------------

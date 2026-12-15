@@ -5,4 +5,5 @@
 # README, "從範本建立 node repo").
 # POSIX sh: sourced by the bats helpers and the test/sh scripts.
 PKG=node_ros
-CORE=node_core
+TEMPLATE_CORE=node_core
+CORE=geometry_compensation_core
