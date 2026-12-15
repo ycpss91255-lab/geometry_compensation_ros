@@ -23,3 +23,45 @@
     processing:
       # Put in front of every input message.
       prefix: "processed: "
+    mark_a:
+      enabled: true
+      roi:
+        x: [600, 900]
+        y: [300, 500]
+      instance_select: union
+      min_extent_px: 5
+      feature:
+        row: bbox_center
+        col: bbox_left
+      target:
+        row_px: 415.0
+        col_px: 700.0
+        offset_x_opt_m: 0.0
+        offset_y_opt_m: 0.01
+      scale:
+        source: known_height
+        known_height_m: 0.1
+        known_width_m: 0.2
+        fixed_m_per_px: 0.002
+    mark_b:
+      enabled: true
+      roi:
+        x: [100, 400]
+        y: [500, 700]
+      instance_select: largest
+      min_extent_px: 3
+      feature:
+        row: bbox_bottom
+        col: centroid
+      target:
+        row_px: 650.0
+        col_px: 250.0
+        offset_x_opt_m: -0.005
+        offset_y_opt_m: 0.0
+      scale:
+        source: mark_a
+        known_height_m: 0.05
+        known_width_m: 0.3
+        fixed_m_per_px: 0.004
+    output_frame: body
+    body_frame_id: synthetic_camera_link

@@ -19,6 +19,63 @@
       "required": ["reliability", "durability", "history", "depth"],
       "additionalProperties": false
     },
+    "finite_number": { "type": "number", "format": "finite" },
+    "roi_range": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 0 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "mark": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "roi": {
+          "type": "object",
+          "properties": {
+            "x": { "$ref": "#/definitions/roi_range" },
+            "y": { "$ref": "#/definitions/roi_range" }
+          },
+          "required": ["x", "y"],
+          "additionalProperties": false
+        },
+        "instance_select": { "type": "string", "enum": ["union", "largest"] },
+        "min_extent_px": { "type": "integer", "minimum": 0 },
+        "feature": {
+          "type": "object",
+          "properties": {
+            "row": { "type": "string", "enum": ["bbox_center", "bbox_top", "bbox_bottom", "centroid"] },
+            "col": { "type": "string", "enum": ["bbox_center", "bbox_left", "bbox_right", "centroid"] }
+          },
+          "required": ["row", "col"],
+          "additionalProperties": false
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "row_px": { "$ref": "#/definitions/finite_number" },
+            "col_px": { "$ref": "#/definitions/finite_number" },
+            "offset_x_opt_m": { "$ref": "#/definitions/finite_number" },
+            "offset_y_opt_m": { "$ref": "#/definitions/finite_number" }
+          },
+          "required": ["row_px", "col_px", "offset_x_opt_m", "offset_y_opt_m"],
+          "additionalProperties": false
+        },
+        "scale": {
+          "type": "object",
+          "properties": {
+            "source": { "type": "string", "enum": ["known_height", "known_width", "fixed", "mark_a"] },
+            "known_height_m": { "$ref": "#/definitions/finite_number" },
+            "known_width_m": { "$ref": "#/definitions/finite_number" },
+            "fixed_m_per_px": { "$ref": "#/definitions/finite_number" }
+          },
+          "required": ["source", "known_height_m", "known_width_m", "fixed_m_per_px"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["enabled", "roi", "instance_select", "min_extent_px", "feature", "target", "scale"],
+      "additionalProperties": false
+    },
     "ros_node": {
       "type": "object",
       "properties": {
@@ -70,9 +127,13 @@
           },
           "required": ["prefix"],
           "additionalProperties": false
-        }
+        },
+        "mark_a": { "$ref": "#/definitions/mark" },
+        "mark_b": { "$ref": "#/definitions/mark" },
+        "output_frame": { "type": "string", "enum": ["body", "optical"] },
+        "body_frame_id": { "type": "string", "minLength": 1 }
       },
-      "required": ["topics", "qos", "processing"],
+      "required": ["topics", "qos", "processing", "mark_a", "mark_b", "output_frame", "body_frame_id"],
       "additionalProperties": false
     }
   },
