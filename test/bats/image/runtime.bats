@@ -63,3 +63,16 @@ repo_source_hashes() {
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
 }
+
+@test "runtime-test: ros-env smoke check rejects a missing C library and names it" {
+  local lib=libstd_msgs__rosidl_typesupport_c.so
+  [ "$(rs_build_status "${RUNTIME_TEST_TAG}")" = 0 ]
+  run rs_in "${RUNTIME_TEST_TAG}" -- "
+    rm \"/opt/ros/\${ROS_DISTRO}/lib/${lib}\" || exit 2
+    exec bats --tap --filter ros-env /smoke_test/"
+  echo "Removed ${lib} from the disposable container. Smoke exit=${status}"
+  echo "${output}"
+  [ "${status}" -eq 1 ]
+  grep -E '^not ok [0-9]+ .*ros-env' <<<"${output}"
+  grep -F "${lib}" <<<"${output}"
+}
