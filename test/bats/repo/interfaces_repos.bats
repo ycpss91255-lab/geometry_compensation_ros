@@ -27,6 +27,13 @@ readme_interfaces_section() {
   [ "${output}" = "v0.2.0" ]
 }
 
+@test "interfaces.repos pins pipeline_scheduler to tag v0.2.0-rc2" {
+  [ -f "${RS_SRC}/interfaces.repos" ]
+  run yq '.repositories.pipeline_scheduler.version' "${RS_SRC}/interfaces.repos"
+  echo "pipeline_scheduler version: ${output}"
+  [ "${output}" = "v0.2.0-rc2" ]
+}
+
 @test "README has an interface packages section" {
   run readme_interfaces_section
   [ -n "${output}" ]
@@ -49,11 +56,11 @@ readme_interfaces_section() {
 # per line. A repo like pipeline_scheduler holds more than its msgs
 # package, so only the listed packages (and their dependencies) are built.
 
-@test "interfaces.repos has vision_interfaces as its only entry" {
+@test "interfaces.repos lists exactly vision_interfaces and pipeline_scheduler" {
   [ -f "${RS_SRC}/interfaces.repos" ]
-  run yq '.repositories | keys | .[]' "${RS_SRC}/interfaces.repos"
+  run yq '.repositories | keys | sort | .[]' "${RS_SRC}/interfaces.repos"
   echo "entries: ${output:-<none>}"
-  [ "${output}" = "vision_interfaces" ]
+  [ "${output}" = $'pipeline_scheduler\nvision_interfaces' ]
 }
 
 @test "README interface packages section shows pipeline_scheduler at v0.1.1, vision_interfaces at v0.1.0" {
@@ -76,11 +83,11 @@ readme_interfaces_section() {
   [ -z "${output}" ]
 }
 
-@test "interfaces.packages lists exactly vision_interfaces" {
+@test "interfaces.packages lists exactly vision_interfaces and pipeline_scheduler_msgs" {
   [ -f "${RS_SRC}/interfaces.packages" ]
   run grep -vE '^[[:space:]]*$' "${RS_SRC}/interfaces.packages"
   echo "packages: ${output:-<none>}"
-  [ "${output}" = "vision_interfaces" ]
+  [ "$(sort <<<"${output}")" = $'pipeline_scheduler_msgs\nvision_interfaces' ]
 }
 
 @test "README interface packages section explains interfaces.packages" {
