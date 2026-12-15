@@ -23,7 +23,7 @@ setup() {
     --edges normal --depth 1 --prefix none --format '{p}'
   echo "${output}"
   [ "${status}" -eq 0 ]
-  grep -Eq "^${CORE} v[^ ]+ \(https://github[.]com/ycpss91255-lab/geometry_compensation[?](rev|tag)=" <<<"${output}"
+  grep -Eq "^${CORE} v[^ ]+ \(https://github[.]com/ycpss91255-lab/geometry_compensation[?]tag=v0[.]1[.]0-rc1#" <<<"${output}"
 }
 
 @test "ros crate compiles in the image (cargo build, ROS env sourced)" {

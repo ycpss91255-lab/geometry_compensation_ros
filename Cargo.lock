@@ -373,7 +373,7 @@ dependencies = [
 [[package]]
 name = "geometry_compensation_core"
 version = "0.1.0"
-source = "git+https://github.com/ycpss91255-lab/geometry_compensation?rev=24dc52afe55096784b09b580e47f39774864bcc0#24dc52afe55096784b09b580e47f39774864bcc0"
+source = "git+https://github.com/ycpss91255-lab/geometry_compensation?tag=v0.1.0-rc1#79da25261643501f91c036c53d22c83ed491cff5"
 dependencies = [
  "log",
 ]

@@ -525,6 +525,7 @@ RUN mkdir -p /tmp/cargo-fetch/ros/src/bin && \
     touch /tmp/cargo-fetch/ros/src/lib.rs \
           /tmp/cargo-fetch/ros/src/main.rs /tmp/cargo-fetch/ros/src/bin/node_ready.rs && \
     cargo fetch --locked --manifest-path /tmp/cargo-fetch/Cargo.toml && \
+    cargo update --locked -p geometry_compensation_core --manifest-path /tmp/cargo-fetch/Cargo.toml && \
     rm -rf /tmp/cargo-fetch && \
     chmod -R a+rwX "${CARGO_HOME}/registry" "${CARGO_HOME}/git"
 
